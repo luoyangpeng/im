@@ -1,0 +1,540 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"im/internal/config"
+	"im/internal/pkg/errcode"
+	"im/internal/pkg/metrics"
+)
+
+const (
+	connSendBufSize = 64
+	kickCloseDelay  = 200 * time.Millisecond
+)
+
+// Authenticator 定义网关对鉴权领域的最小依赖接口。
+type Authenticator interface {
+	VerifyLogin(sdkAppID, userID, userSig string) int
+	MultiLoginPolicy() string
+}
+
+// C2CHandler 定义网关对单聊领域的最小依赖接口。
+type C2CHandler interface {
+	Send(ctx context.Context, sdkAppID, fromID string, body json.RawMessage) (any, int)
+}
+
+// Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
+type Router interface {
+	SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error
+	RefreshOnline(ctx context.Context, sdkAppID, userID, deviceID string, ttl time.Duration) error
+	ClearOnlineIfConn(ctx context.Context, sdkAppID, userID, connID string) error
+	SetSession(ctx context.Context, sdkAppID, userID, deviceID, connID string, ttl time.Duration) error
+	DelSessionIfConn(ctx context.Context, sdkAppID, userID, deviceID, connID string) error
+}
+
+// Server 为 WebSocket 接入网关，负责连接生命周期管理、帧分发、心跳巡检及本机下行推送。
+type Server struct {
+	cfg      *config.Config
+	auth     Authenticator
+	c2c      C2CHandler
+	hub      *Hub
+	routes   Router
+	log      *slog.Logger
+	metrics  *metrics.Counters
+	upgrader websocket.Upgrader
+
+	wg       sync.WaitGroup
+	stopOnce sync.Once
+	stopCh   chan struct{}
+}
+
+// NewServer 创建 WebSocket 接入网关实例。
+func NewServer(cfg *config.Config, authSvc Authenticator, routes Router, log *slog.Logger, m *metrics.Counters) *Server {
+	s := &Server{
+		cfg:     cfg,
+		auth:    authSvc,
+		hub:     NewHub(),
+		routes:  routes,
+		log:     log,
+		metrics: m,
+		stopCh:  make(chan struct{}),
+	}
+	s.upgrader = websocket.Upgrader{
+		CheckOrigin: s.checkOrigin,
+	}
+	return s
+}
+
+func (s *Server) checkOrigin(r *http.Request) bool {
+	if len(s.cfg.Server.AllowedOrigins) == 0 {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	for _, allowed := range s.cfg.Server.AllowedOrigins {
+		if origin == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// SetC2C 注入单聊业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetC2C(svc C2CHandler) {
+	s.c2c = svc
+}
+
+// Hub 返回本机连接表实例。
+func (s *Server) Hub() *Hub { return s.hub }
+
+// HandleWS 处理 HTTP 到 WebSocket 的协议升级，并启动单连接读写协程。
+func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		s.log.Error("ws upgrade failed", "err", err)
+		return
+	}
+	conn := newConn(uuid.NewString(), ws, connSendBufSize)
+	s.hub.Add(conn)
+	s.metrics.Connections.Add(1)
+	s.log.Info("ws connected", "conn_id", conn.ID, "remote", r.RemoteAddr)
+
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		s.writeLoop(conn)
+	}()
+	defer s.wg.Done()
+	s.readLoop(conn)
+}
+
+func (s *Server) writeLoop(c *Conn) {
+	defer c.closeWS()
+	for data := range c.sendCh {
+		_ = c.ws.SetWriteDeadline(time.Now().Add(s.cfg.Server.WriteTimeout))
+		if err := c.ws.WriteMessage(websocket.TextMessage, data); err != nil {
+			return
+		}
+	}
+	// 队列优雅关闭后尽力向对端发送标准 Close 控制帧。
+	_ = c.ws.WriteControl(
+		websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+		time.Now().Add(time.Second),
+	)
+}
+
+func (s *Server) readLoop(c *Conn) {
+	defer s.cleanup(c)
+	c.ws.SetReadLimit(s.cfg.Server.MaxMessageBytes)
+	_ = c.ws.SetReadDeadline(time.Now().Add(s.cfg.Heartbeat.ServerTimeout))
+	c.ws.SetPongHandler(func(string) error {
+		c.touch()
+		_ = c.ws.SetReadDeadline(time.Now().Add(s.cfg.Heartbeat.ServerTimeout))
+		return nil
+	})
+
+	for {
+		_, data, err := c.ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		c.touch()
+		_ = c.ws.SetReadDeadline(time.Now().Add(s.cfg.Heartbeat.ServerTimeout))
+
+		frame, err := DecodeFrame(data)
+		if err != nil {
+			s.replyCode(c, &Frame{Ver: 1, Cmd: "error"}, errcode.Internal, "bad frame", nil)
+			continue
+		}
+		s.dispatch(c, frame)
+	}
+}
+
+func (s *Server) cleanup(c *Conn) {
+	s.hub.Remove(c)
+	c.Close()
+	s.metrics.Connections.Add(-1)
+
+	sess, wasLoggedIn := c.Logout()
+	if wasLoggedIn {
+		s.clearSessionRoutes(sess, c.ID)
+		s.log.Info("ws disconnected",
+			"sdk_app_id", sess.SDKAppID,
+			"user", sess.UserID,
+			"conn_id", c.ID,
+		)
+	}
+}
+
+func (s *Server) clearSessionRoutes(sess Session, connID string) {
+	if s.routes == nil || sess.SDKAppID == "" || sess.UserID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := s.routes.ClearOnlineIfConn(ctx, sess.SDKAppID, sess.UserID, connID); err != nil {
+		s.log.Warn("clear online route failed",
+			"sdk_app_id", sess.SDKAppID,
+			"user", sess.UserID,
+			"conn_id", connID,
+			"err", err,
+		)
+	}
+	if sess.DeviceID != "" {
+		if err := s.routes.DelSessionIfConn(ctx, sess.SDKAppID, sess.UserID, sess.DeviceID, connID); err != nil {
+			s.log.Warn("del session failed",
+				"sdk_app_id", sess.SDKAppID,
+				"user", sess.UserID,
+				"conn_id", connID,
+				"err", err,
+			)
+		}
+	}
+}
+
+func (s *Server) refreshSessionRoutes(c *Conn, sess Session, force bool) {
+	if s.routes == nil || !sess.LoggedIn {
+		return
+	}
+	interval := s.cfg.Heartbeat.ServerTimeout / 3
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	if !force && !c.ShouldRefreshRoute(interval) {
+		return
+	}
+	if force {
+		c.MarkRouteRefreshed()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ttl := s.cfg.Heartbeat.ServerTimeout * 2
+	if err := s.routes.RefreshOnline(ctx, sess.SDKAppID, sess.UserID, sess.DeviceID, ttl); err != nil {
+		s.log.Warn("refresh online route failed",
+			"sdk_app_id", sess.SDKAppID,
+			"user", sess.UserID,
+			"conn_id", c.ID,
+			"err", err,
+		)
+	}
+}
+
+func (s *Server) dispatch(c *Conn, f *Frame) {
+	switch f.Cmd {
+	case "ping":
+		sess := c.Session()
+		s.replyCode(c, f, errcode.OK, "ok", map[string]any{"ts": time.Now().UTC().Unix()})
+		s.refreshSessionRoutes(c, sess, true)
+	case "auth.login":
+		s.handleLogin(c, f)
+	case "auth.logout":
+		s.handleLogout(c, f)
+	case "auth.kick_ack":
+		s.replyCode(c, f, errcode.OK, "ok", nil)
+	case "c2c.send":
+		s.handleC2CSend(c, f)
+	default:
+		s.replyCode(c, f, errcode.AuthUnknownCommand, errcode.Message(errcode.AuthUnknownCommand), nil)
+	}
+}
+
+type loginBody struct {
+	UserID   string `json:"user_id"`
+	UserSig  string `json:"user_sig"`
+	Platform string `json:"platform"`
+	DeviceID string `json:"device_id"`
+}
+
+func (s *Server) handleLogin(c *Conn, f *Frame) {
+	if c.Session().LoggedIn {
+		s.metrics.LoginFail.Add(1)
+		s.replyCode(c, f, errcode.AuthAlreadyLogin, errcode.Message(errcode.AuthAlreadyLogin), nil)
+		return
+	}
+
+	var body loginBody
+	if err := json.Unmarshal(f.Body, &body); err != nil {
+		s.metrics.LoginFail.Add(1)
+		s.replyCode(c, f, errcode.AuthInvalidParam, errcode.Message(errcode.AuthInvalidParam), nil)
+		return
+	}
+	sdkAppID := strings.TrimSpace(f.SDKAppID)
+	if sdkAppID == "" {
+		s.metrics.LoginFail.Add(1)
+		s.replyCode(c, f, errcode.AuthInvalidParam, errcode.Message(errcode.AuthInvalidParam), nil)
+		return
+	}
+	platform := NormalizePlatform(body.Platform)
+	if platform == "" {
+		platform = "web"
+	}
+	deviceID := strings.TrimSpace(body.DeviceID)
+	if deviceID == "" {
+		deviceID = "d_" + c.ID
+	}
+	if strings.Contains(deviceID, ":") {
+		s.metrics.LoginFail.Add(1)
+		s.replyCode(c, f, errcode.AuthInvalidParam, errcode.Message(errcode.AuthInvalidParam), nil)
+		return
+	}
+	userID := strings.TrimSpace(body.UserID)
+	if userID == "" {
+		userID = strings.TrimSpace(f.UserID)
+	}
+
+	code := s.auth.VerifyLogin(sdkAppID, userID, body.UserSig)
+	if code != errcode.OK {
+		s.metrics.LoginFail.Add(1)
+		s.replyCode(c, f, code, errcode.Message(code), nil)
+		return
+	}
+
+	// 按配置策略踢掉同账号旧连接
+	policy := s.auth.MultiLoginPolicy()
+	switch policy {
+	case config.MultiLoginKickSamePlatform:
+		for _, old := range s.hub.FindByUserPlatform(sdkAppID, userID, platform) {
+			if old.ID != c.ID {
+				s.kickConn(old, "same_platform_login")
+			}
+		}
+	case config.MultiLoginKickAll:
+		for _, old := range s.hub.FindByUser(sdkAppID, userID) {
+			if old.ID != c.ID {
+				s.kickConn(old, "kick_all_login")
+			}
+		}
+	case config.MultiLoginAllowMulti:
+	}
+
+	if !c.Login(sdkAppID, userID, platform, deviceID) {
+		s.metrics.LoginFail.Add(1)
+		s.replyCode(c, f, errcode.AuthAlreadyLogin, errcode.Message(errcode.AuthAlreadyLogin), nil)
+		return
+	}
+	s.hub.BindUser(c)
+
+	if s.routes != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ttl := s.cfg.Heartbeat.ServerTimeout * 2
+		if err := s.routes.SetOnline(ctx, sdkAppID, userID, OnlineRoute{
+			NodeID:   s.cfg.Server.NodeID,
+			ConnID:   c.ID,
+			DeviceID: deviceID,
+			Platform: platform,
+		}, ttl); err != nil {
+			s.log.Warn("set online route failed",
+				"sdk_app_id", sdkAppID,
+				"user", userID,
+				"conn_id", c.ID,
+				"err", err,
+			)
+		}
+		if err := s.routes.SetSession(ctx, sdkAppID, userID, deviceID, c.ID, ttl); err != nil {
+			s.log.Warn("set session failed",
+				"sdk_app_id", sdkAppID,
+				"user", userID,
+				"conn_id", c.ID,
+				"err", err,
+			)
+		}
+		cancel()
+	}
+
+	s.metrics.LoginOK.Add(1)
+	s.log.Info("login ok",
+		"sdk_app_id", sdkAppID,
+		"user", userID,
+		"platform", platform,
+		"conn_id", c.ID,
+	)
+	s.replyCode(c, f, errcode.OK, "ok", map[string]any{
+		"session_id": c.ID,
+		"user_id":    userID,
+		"sdk_app_id": sdkAppID,
+		"policy":     policy,
+	})
+}
+
+func (s *Server) kickConn(c *Conn, reason string) {
+	sess, wasLoggedIn := c.Logout()
+	if !wasLoggedIn {
+		return
+	}
+
+	s.metrics.Kick.Add(1)
+	push, err := Push("push.auth.kick", sess.SDKAppID, sess.UserID, "kick_"+uuid.NewString(), map[string]any{
+		"reason": reason,
+	})
+	if err != nil {
+		s.log.Error("build kick push failed", "sdk_app_id", sess.SDKAppID, "user", sess.UserID, "err", err)
+	} else if data, err := EncodeFrame(push); err != nil {
+		s.log.Error("encode kick push failed", "sdk_app_id", sess.SDKAppID, "user", sess.UserID, "err", err)
+	} else {
+		c.Send(data)
+	}
+
+	s.log.Info("kick",
+		"sdk_app_id", sess.SDKAppID,
+		"user", sess.UserID,
+		"conn_id", c.ID,
+		"reason", reason,
+	)
+
+	s.clearSessionRoutes(sess, c.ID)
+	s.scheduleGracefulClose(c, kickCloseDelay)
+}
+
+func (s *Server) scheduleGracefulClose(c *Conn, delay time.Duration) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		// 延迟短暂窗口，确保 push.auth.kick 已送达且允许客户端回复 auth.kick_ack；停机时立即唤醒。
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			c.CloseGraceful()
+		case <-s.stopCh:
+			c.Close()
+		}
+	}()
+}
+
+func (s *Server) handleLogout(c *Conn, f *Frame) {
+	sess, wasLoggedIn := c.Logout()
+	if wasLoggedIn {
+		s.clearSessionRoutes(sess, c.ID)
+		s.log.Info("logout",
+			"sdk_app_id", sess.SDKAppID,
+			"user", sess.UserID,
+			"conn_id", c.ID,
+		)
+	}
+	s.replyCode(c, f, errcode.OK, "ok", nil)
+	// 先响应再关闭 sendCh，由 writeLoop 将应答帧刷写完毕后再断开底层连接。
+	c.CloseGraceful()
+}
+
+func (s *Server) handleC2CSend(c *Conn, f *Frame) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.c2c == nil {
+		s.replyCode(c, f, errcode.Internal, "c2c not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := s.c2c.Send(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) replyCode(c *Conn, req *Frame, code int, msg string, body any) {
+	sess := c.Session()
+	resp, err := Response(req, sess.SDKAppID, sess.UserID, code, msg, body)
+	if err != nil {
+		s.log.Error("build response failed", "conn_id", c.ID, "cmd", req.Cmd, "err", err)
+		return
+	}
+	data, err := EncodeFrame(resp)
+	if err != nil {
+		s.log.Error("encode response failed", "conn_id", c.ID, "cmd", req.Cmd, "err", err)
+		return
+	}
+	c.Send(data)
+}
+
+// PushToUser 实现 c2c.Pusher：向指定租户与用户在本机的全部已登录连接投递下行推送帧。
+// 返回成功入队的连接数；本方法严格非阻塞。
+func (s *Server) PushToUser(sdkAppID, userID, cmd, pushID string, body any) int {
+	frame, err := Push(cmd, sdkAppID, userID, pushID, body)
+	if err != nil {
+		s.log.Error("build push failed", "sdk_app_id", sdkAppID, "user", userID, "cmd", cmd, "err", err)
+		return 0
+	}
+	data, err := EncodeFrame(frame)
+	if err != nil {
+		s.log.Error("encode push failed", "sdk_app_id", sdkAppID, "user", userID, "cmd", cmd, "err", err)
+		return 0
+	}
+	conns := s.hub.FindByUser(sdkAppID, userID)
+	n := 0
+	for _, c := range conns {
+		if c.Send(data) {
+			n++
+		}
+	}
+	return n
+}
+
+// WatchHeartbeat 定期巡检本机所有连接的心跳活跃时间，超时连接将被主动关闭并触发清理；
+// 当 ctx 被取消时退出循环，用于服务优雅停机。
+func (s *Server) WatchHeartbeat(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			timeout := s.cfg.Heartbeat.ServerTimeout
+			now := time.Now()
+			for _, c := range s.hub.All() {
+				if now.Sub(c.LastActive()) > timeout {
+					sess := c.Session()
+					s.log.Info("heartbeat timeout",
+						"sdk_app_id", sess.SDKAppID,
+						"user", sess.UserID,
+						"conn_id", c.ID,
+					)
+					c.Close()
+				}
+			}
+		}
+	}
+}
+
+// CloseAll 通知所有延迟关闭协程退出，并强制关闭本机全部存活连接。
+func (s *Server) CloseAll() {
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+	})
+	for _, c := range s.hub.All() {
+		c.Close()
+	}
+}
+
+// Wait 阻塞等待所有连接读写协程及路由清理完成，若 ctx 超时则返回 ctx.Err()。
+func (s *Server) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// NormalizePlatform 将客户端上报的平台标识规范化为去首尾空白的小写字符串。
+func NormalizePlatform(p string) string {
+	return strings.ToLower(strings.TrimSpace(p))
+}

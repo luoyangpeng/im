@@ -1,0 +1,52 @@
+server:
+  # HTTP 监听地址（环境变量 IM_HTTP_ADDR 覆盖）
+  http_addr: ":8080"
+  # WebSocket 接入路径（环境变量 IM_WS_PATH 覆盖）
+  ws_path: "/ws"
+  # 节点唯一标识（环境变量 IM_NODE_ID 覆盖）
+  node_id: "im-1"
+  read_timeout: 10s
+  write_timeout: 10s
+  shutdown_timeout: 10s
+  # 单条 WebSocket 帧最大字节数（默认 64KB）
+  max_message_bytes: 65536
+  # WebSocket Origin 白名单；为空表示放行所有来源（生产环境建议配置允许域名）
+  allowed_origins: []
+
+heartbeat:
+  # 客户端建议心跳间隔与服务端超时断连阈值
+  client_interval: 30s
+  server_timeout: 90s
+
+mysql:
+  # MySQL DSN（环境变量 IM_MYSQL_DSN 覆盖；必须包含 charset=utf8mb4&parseTime=true&loc=UTC）
+  dsn: "root:123456@tcp(127.0.0.1:3306)/im?charset=utf8mb4&parseTime=true&loc=UTC"
+  # 连接池配置（环境变量 IM_MYSQL_MAX_OPEN_CONNS / IM_MYSQL_MAX_IDLE_CONNS 覆盖）
+  max_open_conns: 50
+  max_idle_conns: 10
+  conn_max_lifetime: 30m
+  # 本地开发默认开启启动自动迁移；生产环境建议设为 false（或 IM_MYSQL_AUTO_MIGRATE=false），发布前通过 cmd/migrate 独立执行
+  auto_migrate: true
+
+redis:
+  # Redis 地址与鉴权（环境变量 IM_REDIS_ADDR / IM_REDIS_PASSWORD / IM_REDIS_DB 覆盖）
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+
+auth:
+  # 多端登录策略：kick_same_platform（同平台踢旧）| allow_multi（多端共存）| kick_all（踢全部旧端）
+  multi_login_policy: "kick_same_platform"
+  # 租户签名密钥映射：sdk_app_id -> secret（生产环境必须替换，严禁提交真实密钥）
+  secrets:
+    "10001": "dev_secret_change_me"
+
+c2c:
+  # 单聊 client_msg_id Redis 幂等键过期时间
+  idem_ttl: 24h
+  # 单聊文本消息最大字节数（默认 8KB）
+  max_text_bytes: 8192
+
+log:
+  # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）
+  level: "info"

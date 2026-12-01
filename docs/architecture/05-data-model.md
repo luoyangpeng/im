@@ -1,0 +1,476 @@
+# 05 数据模型与存储选型
+
+## 1. 存储职责划分
+
+| 存储 | 职责 | 典型数据 |
+| --- | --- | --- |
+| MySQL 8.0 | 持久化主存 | 账号映射、资料、好友、群元数据、消息、审核记录 |
+| Redis | 热数据与路由 | 在线状态、连接路由、未读、限流、UserSig 校验缓存 |
+| MQ | 异步解耦 | 推送、扇出、审核、回调、运营推送 |
+| S3 兼容 OSS | 二进制对象 | 图片、语音、视频、文件、头像 |
+
+默认不引入强依赖的自研分布式存储，便于私有化交付与运维（对齐腾讯云私有化「开源组件替代」思路）。
+
+## 2. 多租户键设计与分库分表策略
+
+- 所有业务表、索引、Redis 键、MQ 消息体均必须包含 `sdk_app_id` 作为第一隔离维度。
+- **表基础约定**：统一使用 InnoDB 存储引擎、`utf8mb4` / `utf8mb4_unicode_ci` 字符集；时间字段统一 `DATETIME(6)`（UTC 存储）；半结构化动态字段（如 `content`、`custom`、`extra`、`last_msg_summary`）使用 MySQL 8.0 原生 `JSON` 类型；所有业务表使用 `BIGINT UNSIGNED AUTO_INCREMENT` 作为聚簇主键 `id`，保证顺序追加写避免页分裂。**表与字段必须带中文 `COMMENT`**，命名、类型与迁移约定详见 [MySQL 表设计规范](../standards/mysql-table-design.md)。
+- **ID 分隔符约束**：`sdk_app_id`、`user_id`、`device_id`、`group_id`、`client_msg_id` 均**严禁包含 `:` 分隔符**，避免破坏签名载荷、`conv_key` 归一化及 Redis 键边界。
+- **分库分表与分区设计原则**（面向会话查询局部性，避免按 `msg_id` 随机路由导致漫游跨分片广播）：
+  - `c2c_messages`：单表阶段直接靠复合索引支撑；大数据量阶段按 `(sdk_app_id, conv_key)` 哈希分表或叠加按月时间分区（方便整分区归档/淘汰）
+  - `group_messages`：按 `(sdk_app_id, group_id)` 哈希分表或叠加按月时间分区
+  - 用户维表（`accounts` / `profiles` / `relations` / `conversations`）：按 `(sdk_app_id, user_id)` 哈希分片
+
+## 3. MySQL 表设计
+
+### 3.1 accounts
+
+```json
+{
+  "id": "BIGINT UNSIGNED AUTO_INCREMENT (PK)",
+  "sdk_app_id": "10001",
+  "user_id": "u_1001",
+  "status": "active",
+  "created_at": "DATETIME(6) UTC",
+  "updated_at": "DATETIME(6) UTC"
+}
+```
+
+索引：`unique(sdk_app_id, user_id)`
+
+### 3.2 profiles
+
+```json
+{
+  "sdk_app_id": "10001",
+  "user_id": "u_1001",
+  "nick": "Alice",
+  "avatar": "https://...",
+  "gender": 1,
+  "signature": "",
+  "custom": { "level": 3 },
+  "updated_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, user_id)`
+
+### 3.3 relations（好友 / 黑名单）与 friend_requests（好友申请）
+
+`relations` 仅存储生效中的关系状态（`friend` | `blacklist`）；双向好友场景下新增/删除须通过 MySQL 事务（按固定用户序加锁防死锁）同步维护 `A→B` 与 `B→A` 两条记录。
+
+```json
+{
+  "sdk_app_id": "10001",
+  "user_id": "u_1001",
+  "peer_id": "u_1002",
+  "type": "friend",
+  "remark": "老王",
+  "status": "normal",
+  "created_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, user_id, peer_id, type)`；`{sdk_app_id, peer_id, type}` 用于反向查询。
+
+`friend_requests` 独立建表（避免放入 `relations` 导致被拒绝后再次申请触发唯一键冲突）：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "request_id": "fr_...",
+  "from_id": "u_1001",
+  "to_id": "u_1002",
+  "message": "你好，我是 Alice",
+  "status": "pending|accepted|rejected|expired",
+  "expire_at": "ISODate",
+  "created_at": "ISODate",
+  "handled_at": null
+}
+```
+
+索引：`unique(sdk_app_id, request_id)`；`{sdk_app_id, to_id, status, created_at: -1}`；`{sdk_app_id, from_id, to_id, status}`。
+
+### 3.4 groups
+
+```json
+{
+  "sdk_app_id": "10001",
+  "group_id": "g_2001",
+  "type": "Public",
+  "name": "产品交流",
+  "owner_id": "u_1001",
+  "notification": "群公告",
+  "face_url": "",
+  "max_member": 2000,
+  "apply_mode": "need_approve",
+  "invite_mode": "admin_only",
+  "custom": {},
+  "msg_seq": 12086,
+  "created_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, group_id)`；`msg_seq` 仅作为异步快照，高频分配由 Redis `seq:group:{app}:{group_id}` 承担（避免打爆单行写锁）。
+
+### 3.5 group_members
+
+```json
+{
+  "sdk_app_id": "10001",
+  "group_id": "g_2001",
+  "user_id": "u_1002",
+  "role": "Member",
+  "mute_until": 0,
+  "join_time": "ISODate",
+  "nickname_in_group": ""
+}
+```
+
+索引：`unique(sdk_app_id, group_id, user_id)`；`{sdk_app_id, user_id}` 用于「我的群」。
+
+### 3.6 c2c_messages
+
+```json
+{
+  "sdk_app_id": "10001",
+  "msg_id": "m_...",
+  "client_msg_id": "c_...",
+  "from_id": "u_1001",
+  "to_id": "u_1002",
+  "conv_key": "u_1001:u_1002",
+  "msg_seq": 55,
+  "msg_type": 1,
+  "content": { "text": "hello" },
+  "status": "normal|pending|revoked|rejected",
+  "created_at": "ISODate",
+  "expire_at": "ISODate",
+  "revoked_at": null
+}
+```
+
+索引：
+
+- `unique(sdk_app_id, from_id, to_id, client_msg_id)`（发送幂等去重；分表时确保分表键 `conv_key` 一并携带或纳入唯一约束）
+- `unique(sdk_app_id, conv_key, msg_seq)`（同时承担漫游范围查询与 Redis 故障切换时的 `msg_seq` 防回退兜底；先审后发 `pending` 态未分配 `msg_seq` 时可置 `NULL`，利用 MySQL 唯一索引允许多个 `NULL` 的特性避免冲突）
+- `unique(sdk_app_id, msg_id)`（供撤回、审核处置与 Admin 强撤精确定位）
+- 普通索引 `idx_expire_at(expire_at)`（写入时按租户 `retention_days` 计算 `expire_at`，由后台清理任务按主键/过期时间小批量分批 `DELETE` 或结合按月分区 `DROP PARTITION` 回收）
+
+`conv_key` 规范化：`min(from,to):max(from,to)`。
+
+### 3.7 group_messages
+
+```json
+{
+  "sdk_app_id": "10001",
+  "group_id": "g_2001",
+  "msg_id": "m_...",
+  "client_msg_id": "c_...",
+  "from_id": "u_1001",
+  "msg_seq": 12086,
+  "msg_type": 1,
+  "content": {},
+  "status": "normal|pending|revoked|rejected",
+  "created_at": "ISODate",
+  "expire_at": "ISODate",
+  "revoked_at": null
+}
+```
+
+索引：
+
+- `unique(sdk_app_id, group_id, from_id, client_msg_id)`（群消息发送幂等去重）
+- `unique(sdk_app_id, group_id, msg_seq)`（`pending` 态可置 `NULL`，兼顾漫游与 seq 防回退）
+- `unique(sdk_app_id, msg_id)`
+- 普通索引 `idx_expire_at(expire_at)`（供定时小批量清理或按月分区淘汰）
+
+AVChatRoom 可写入短期表或不落库，仅走实时通道。
+
+### 3.8 conversations（云端会话镜像与已读游标）
+
+```json
+{
+  "sdk_app_id": "10001",
+  "user_id": "u_1001",
+  "conv_id": "c2c:u_1001:u_1002",
+  "conv_type": "c2c",
+  "peer_id": "u_1002",
+  "last_msg_id": "m_...",
+  "last_msg_seq": 55,
+  "last_msg_summary": { "msg_type": 1, "text": "hello", "from_id": "u_1001", "status": "normal" },
+  "last_time": "ISODate",
+  "self_read_seq": 52,
+  "peer_read_seq": 55,
+  "unread": 3,
+  "pinned": false,
+  "muted": false,
+  "updated_at": "ISODate"
+}
+```
+
+索引：
+
+- `unique(sdk_app_id, user_id, conv_id)`
+- `{sdk_app_id, user_id, pinned: -1, last_time: -1}`（会话列表分页排序）
+- `{sdk_app_id, user_id, updated_at: 1}`（断网重连 `sync.pull` 增量同步游标）
+
+规范：`conv_id` 统一为 `c2c:{min}:{max}` 或 `group:{group_id}`；热路径未读以 Redis 为准，MySQL 持久化已读游标并作冷启动与重建源。
+
+### 3.9 devices（推送 Token）
+
+```json
+{
+  "sdk_app_id": "10001",
+  "user_id": "u_1001",
+  "device_id": "d_...",
+  "platform": "ios",
+  "vendor": "apns",
+  "token": "...",
+  "updated_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, user_id, device_id)`；`unique(sdk_app_id, vendor, token)`（同一物理设备切换账号登录时，upsert 自动覆盖绑定到新账号，防止向旧账号串推隐私消息）。
+
+### 3.10 moderation_hits
+
+```json
+{
+  "sdk_app_id": "10001",
+  "msg_id": "m_...",
+  "chat_type": "c2c",
+  "from_id": "u_1001",
+  "scene": "text",
+  "labels": ["politics"],
+  "action": "revoke",
+  "operator": "system|admin@corp.com",
+  "created_at": "ISODate"
+}
+```
+
+索引：`{sdk_app_id, msg_id}`；`{sdk_app_id, created_at: -1}`；`{sdk_app_id, from_id, created_at: -1}`。
+
+### 3.11 av_calls / rooms（信令元数据）
+
+```json
+{
+  "sdk_app_id": "10001",
+  "call_id": "call_...",
+  "type": "video",
+  "caller": "u_1001",
+  "participants": [
+    { "user_id": "u_1002", "state": "ringing|accepted|joined|left|rejected|busy|timeout|canceled", "updated_at": "ISODate" }
+  ],
+  "state": "calling|active|ended|canceled|failed",
+  "media_room_id": "rtc_...",
+  "timeout_at": "ISODate",
+  "created_at": "ISODate",
+  "ended_at": null
+}
+```
+
+索引：`unique(sdk_app_id, call_id)`；`{sdk_app_id, state, created_at: -1}`。
+
+### 3.12 desk_sessions
+
+```json
+{
+  "sdk_app_id": "10001",
+  "session_id": "ds_...",
+  "user_id": "u_1001",
+  "channel": "app|web|miniapp",
+  "skill_group_id": "sg_support",
+  "state": "created|bot_serving|queuing|agent_serving|closed",
+  "bot_id": "bot_default",
+  "agent_id": "agent_21",
+  "im_peer_id": "desk_svc_support",
+  "queue_joined_at": "ISODate",
+  "assigned_at": null,
+  "closed_at": null,
+  "rate_score": null,
+  "extra": {},
+  "created_at": "ISODate"
+}
+```
+
+说明：`im_peer_id` 为稳定的虚拟客服服务号（按应用或技能组固定），转人工与坐席转接时不切换 `im_peer_id`，保持用户端单会话上下文连贯；真实处理坐席通过消息扩展字段 `extra.agent_id` 与本表 `agent_id` 追踪。  
+索引：`unique(sdk_app_id, session_id)`；`{sdk_app_id, user_id, created_at: -1}`；`{sdk_app_id, agent_id, state}`；`{sdk_app_id, state, queue_joined_at}`。
+
+### 3.13 desk_agents / desk_skill_groups
+
+`desk_agents`：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "agent_id": "agent_21",
+  "user_id": "staff_21",
+  "display_name": "客服小王",
+  "skill_group_ids": ["sg_support"],
+  "max_concurrent": 5,
+  "status": "ready|busy|offline",
+  "updated_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, agent_id)`；`unique(sdk_app_id, user_id)`。
+
+`desk_skill_groups`：存储技能组名称、绑定的虚拟客服号 `im_peer_id`、工作时间排班、溢出策略与排队超时阈值；索引 `unique(sdk_app_id, skill_group_id)`。
+
+### 3.14 desk_tickets
+
+```json
+{
+  "sdk_app_id": "10001",
+  "ticket_id": "tk_...",
+  "session_id": "ds_...",
+  "user_id": "u_1001",
+  "assignee": "agent_21",
+  "status": "open|pending|resolved|closed",
+  "priority": "normal",
+  "subject": "退款咨询",
+  "created_at": "ISODate",
+  "updated_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, ticket_id)`；`{sdk_app_id, status, updated_at: -1}`；`{sdk_app_id, session_id}`。
+
+### 3.15 desk_knowledge_docs / desk_bots / desk_session_notes
+
+- `desk_knowledge_docs`：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "doc_id": "kd_...",
+  "bot_id": "bot_default",
+  "title": "退货政策",
+  "source": "upload|url",
+  "status": "indexed|failed",
+  "updated_at": "ISODate"
+}
+```
+
+向量片段存外部向量库，MySQL 仅存元数据与同步状态；索引 `unique(sdk_app_id, doc_id)`、`{sdk_app_id, bot_id, status}`。
+
+- `desk_bots`：存储机器人欢迎语、FAQ 规则、转人工规则、提示词版本与 LLM 配额；索引 `unique(sdk_app_id, bot_id)`。
+- `desk_session_notes`：存储坐席内部备注（不下发给终端用户），字段含 `sdk_app_id`、`session_id`、`agent_id`、`content`、`created_at`；索引 `{sdk_app_id, session_id, created_at}`。
+
+### 3.16 app_configs（应用配置与多版本密钥）
+
+```json
+{
+  "sdk_app_id": "10001",
+  "secrets": [
+    { "kid": "k_2026_01", "secret_enc": "...", "status": "active|grace|revoked", "expire_at": null }
+  ],
+  "multi_login_policy": "kick_same_platform",
+  "retention_days": 180,
+  "feature_flags": { "read_receipt": true, "moderation": true, "desk": false },
+  "callback": { "url": "https://...", "events": ["BeforeSendMsg"], "timeout_ms": 2000, "fail_mode": "open", "secret_kid": "cb_2026_01" },
+  "updated_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id)`。密钥密文由 KMS 加密后存储。
+
+### 3.17 moderation_strategies / moderation_words
+
+- `moderation_strategies`：按 `sdk_app_id` 存储同步/异步审核策略、处置动作与 `fail_mode`（见 [07-moderation.md](./07-moderation.md)）；索引 `unique(sdk_app_id)`。
+- `moderation_words`：敏感词底表，含 `sdk_app_id`、`word`、`match_mode`（exact/fuzzy）、`label`、`action`、`version`、`enabled`；索引 `unique(sdk_app_id, word)`、`{sdk_app_id, version}`。
+
+### 3.18 audit_logs（管理操作审计日志）
+
+```json
+{
+  "sdk_app_id": "10001",
+  "operator": "admin@corp.com",
+  "action": "message.revoke",
+  "target": { "msg_id": "m_..." },
+  "ip": "x.x.x.x",
+  "result": "ok|failed",
+  "created_at": "ISODate"
+}
+```
+
+索引：`{sdk_app_id, created_at: -1}`、`{sdk_app_id, operator, created_at: -1}`；禁止管理端删除。
+
+---
+
+## 4. Redis 键设计
+
+| 键模式 | 类型 | 用途 | TTL |
+| --- | --- | --- | --- |
+| `online:{app}:{user}` | Hash | 在线连接路由（`field=conn_id`，`val={region_id,node_id,conn_id,device_id,platform,last_hb,expire_at}`） | 整键兜底 TTL + 条目 `expire_at` 校验 |
+| `presence:{app}:{user}` | Hash | 用户自定义状态与隐身标记（按需写入，不随心跳双写） | 长期或按业务配置 |
+| `sess:{app}:{user}:{device}` | String | 设备级登录会话（`val=conn_id`） | 心跳刷新（`2 * ServerTimeout`） |
+| `auth:invalid_before:{app}:{user}` | String(Int) | 账号失效/封禁吊销时间线（Unix 秒） | ≥ 最大 UserSig TTL |
+| `admin:nonce:{app}:{nonce}` | String | Admin REST 请求防重放 | 300s |
+| `seq:c2c:{app}:{conv_key}` | String(Int) | 单聊会话递增序列号（缺失时从 `c2c_messages` 回源初始化） | 长期（热键常驻） |
+| `seq:group:{app}:{group_id}` | String(Int) | 群聊递增序列号（缺失时从 `group_messages` 回源初始化） | 长期（热键常驻） |
+| `unread:{app}:{user}:{conv}` | String/Int | 会话未读 | 长期 |
+| `unread_total:{app}:{user}` | String/Int | 总未读 | 长期 |
+| `idem:{app}:{from}:{to}:{client_msg_id}` | String(JSON) | 单聊发送去重（含 `msg_id`/`msg_seq`/`created_at`） | 24h |
+| `idem:group:{app}:{group}:{from}:{client_msg_id}` | String(JSON) | 群聊发送去重 | 24h |
+| `rl:{app}:{user}:{api}` | String | 限流计数 | 窗口 |
+| `group_online:{app}:{group}` | Set | 直播群在线订阅（可选） | 会话级 |
+| `call:{app}:{call_id}` | Hash | 通话进行态与参与者状态 | 通话结束清理 |
+| `av:timeout:{app}` | ZSet | 分布式呼叫超时延迟队列（`score=deadline_ts`） | 触发后移除 |
+| `desk:queue:{app}:{sg}` | List/ZSet | 技能组排队 | 会话结束清理 |
+| `desk:agent:{app}:{agent}` | Hash | 坐席并发与状态 | 心跳刷新 |
+| `desk:session:{app}:{sid}` | Hash | 会话热状态 | 结束短 TTL |
+
+---
+
+## 5. MQ Topic 规划
+
+| Topic | 生产者 | 消费者 | 说明 |
+| --- | --- | --- | --- |
+| `im.msg.push` | C2C / Group | Push | 在线 / 离线推送 |
+| `im.msg.audit` | C2C / Group | Moderation | 异步审核 |
+| `im.callback` | 多模块 | Callback Worker | 第三方回调 |
+| `im.group.fanout` | Group | Fanout Worker | 大群扇出 |
+| `im.av.signal` | AV Signaling | Push | 信令下行补偿 |
+| `im.push.campaign` | Admin | Campaign Push | 运营推送（后期） |
+| `im.desk.bot` | Desk | Bot Worker | 机器人异步回复 / RAG |
+| `im.desk.route` | Desk | Routing Worker | 分配、超时升级 |
+| `im.*.dlq` | 各消费者 | 运维 | 死信 |
+
+消息体需包含 `sdk_app_id`、`trace_id`、`retry`。
+
+---
+
+## 6. 对象存储路径约定
+
+```text
+s3://{bucket}/tmp/{sdk_app_id}/{yyyy}/{mm}/{dd}/{object_id}.{ext}      // 未确认临时上传路径
+s3://{bucket}/media/{sdk_app_id}/{yyyy}/{mm}/{dd}/{object_id}.{ext}    // media.finish 确认后的正式路径
+```
+
+- 上传：Client → `media.prepare`（校验 MIME 白名单、后缀与文件大小上限）→ 预签名 PUT 至 `tmp/` → `media.finish`（校验对象存在与大小后转存/标记正式对象）
+- 孤儿对象治理：在对象存储桶对 `tmp/` 前缀配置 Lifecycle 规则（如 24h 自动删除），防止客户端上传后未发送造成存储泄漏
+- 缩略图 / 视频首帧：由客户端随消息体上传或异步媒体处理 Worker 生成，严禁在 `media.finish` 同步转码阻塞长连接
+- 下载：鉴权 URL 或短时签名
+- IM 消息仅存元数据（`object_key`、`url`、`size`、`width`、`height`、`duration`、`sha256`）
+
+---
+
+## 7. 数据保留与合规
+
+| 数据类型 | 建议默认保留 | 说明 |
+| --- | --- | --- |
+| 单聊 / 群聊消息 | 180 天可配 | 写入时按租户 `retention_days` 计算 `expire_at`，由后台清理任务按 `expire_at` 小批量删除或结合按月分区归档淘汰；变更天数默认仅影响新消息 |
+| 直播群消息 | 0～7 天 | 或仅实时 |
+| 审核命中 | 180 天+ | 审计需要 |
+| 通话信令元数据 | 90 天 | 不含媒体录像 |
+| Desk 会话 / 工单 | 180 天～1 年可配 | 质检与合规 |
+| 操作审计日志 | 180 天+ | 管理后台 |
+
+删除账号时执行：资料匿名化、关系解除、消息按法规策略删除或保留审计摘要。
+
+## 8. 备份与一致性
+
+- MySQL：主从半同步复制或 MGR 高可用；binlog + 定时全量/增量备份到对象存储
+- Redis：AOF + 副本；未读允许短暂不一致，以 MySQL 会话镜像可重建
+- 跨机房：先单机房强一致，多机房采用主写 + 备读 / 故障切换（见路线图 Phase 3）

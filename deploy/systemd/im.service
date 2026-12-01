@@ -1,0 +1,16 @@
+[Unit]
+Description=Self-hosted IM (S0-S2)
+After=network.target mysqld.service redis.service
+
+[Service]
+Type=simple
+User=im
+WorkingDirectory=/opt/im
+ExecStart=/opt/im/bin/im -config /opt/im/configs/config.yaml
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+Environment=IM_LOG_LEVEL=info
+
+[Install]
+WantedBy=multi-user.target
