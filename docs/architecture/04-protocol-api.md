@@ -76,12 +76,98 @@
 | cmd | 说明 |
 | --- | --- |
 | `c2c.send` | 发送；body 含 `to`, `type`, `content`, `client_msg_id` |
-| `c2c.revoke` | 撤回（含刷新会话摘要与可选未读回退） |
-| `c2c.read` | 上报已读至某 `msg_seq`；服务端同步更新已读游标、清理该会话未读并下行 `push.c2c.read` |
+| `c2c.revoke` | 时限撤回（仅发送方；超时或非发送方拒绝）；下行 `push.c2c.revoke`；会话摘要刷新与未读回退见 S4 |
+| `c2c.read` | 上报已读至某 `msg_seq`；服务端单调推进已读游标并下行 `push.c2c.read`；会话未读清零见 S4 |
 | `c2c.roam` | 漫游拉取（`peer`, `last_seq`, `count`, `direction`） |
 | `push.c2c.msg` | 下行新消息（接收方及多端登录时发送方其他端） |
 | `push.c2c.revoke` | 下行撤回 |
 | `push.c2c.read` | 下行已读回执 |
+
+#### `c2c.roam` 请求 / 响应
+
+```json
+// req body
+{
+  "peer": "u_1002",
+  "last_seq": 0,
+  "count": 20,
+  "direction": "older"
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `peer` | 对端 user_id；与当前登录用户组成 `conv_key` |
+| `last_seq` | 游标：`older` 取严格小于该值的消息；`newer` 取严格大于该值的消息。`0` 表示从最新端起拉（`older`）或从最早端起拉（`newer`） |
+| `count` | 期望条数；服务端夹紧到 `[1, max_roam_count]`（默认上限 100） |
+| `direction` | `older`（默认，按 `msg_seq` 降序）或 `newer`（按 `msg_seq` 升序） |
+
+```json
+// resp body
+{
+  "peer": "u_1002",
+  "messages": [
+    {
+      "msg_id": "m_...",
+      "client_msg_id": "c_...",
+      "from_id": "u_1001",
+      "to_id": "u_1002",
+      "msg_seq": 55,
+      "msg_type": 1,
+      "content": { "text": "hello" },
+      "status": "normal",
+      "created_at": "2026-05-01T12:00:00.000000Z",
+      "revoked_at": null
+    }
+  ],
+  "has_more": false
+}
+```
+
+已撤回消息仍会出现在漫游结果中，`status` 为 `revoked` 并带 `revoked_at`。
+
+#### `c2c.revoke` 请求 / 响应
+
+```json
+// req body
+{ "msg_id": "m_..." }
+
+// resp body
+{
+  "msg_id": "m_...",
+  "msg_seq": 55,
+  "peer": "u_1002",
+  "revoked_at": "2026-05-01T12:01:00.000000Z",
+  "duplicate": false
+}
+```
+
+仅消息发送方可撤回；超过配置的 `revoke_window`（默认 2m）返回 `2005`；消息不存在或不属于当前会话参与方返回 `2004`；非发送方返回 `2006`。已撤回再次请求返回成功并 `duplicate=true`（幂等）。
+
+下行 `push.c2c.revoke` body：`msg_id`、`msg_seq`、`from_id`、`to_id`、`peer`（对端视角的会话对方）、`revoked_at`。
+
+#### `c2c.read` 请求 / 响应
+
+```json
+// req body
+{ "peer": "u_1002", "read_seq": 55 }
+
+// resp body
+{ "peer": "u_1002", "read_seq": 55 }
+```
+
+`read_seq` 必须 `> 0`；服务端对 Redis 键 `read:{sdk_app_id}:{user_id}:{peer}` 做单调推进（只升不降）。下行 `push.c2c.read` body：`from_id`（已读上报方）、`peer`、`read_seq`。
+
+单聊错误码补充：
+
+| 码 | 含义 |
+| --- | --- |
+| 2001 | 参数非法 |
+| 2002 | 发送持久化失败 |
+| 2003 | 消息类型不支持 |
+| 2004 | 消息不存在 |
+| 2005 | 撤回超过时限 |
+| 2006 | 无权撤回（非发送方） |
 
 ### 2.3 群聊
 

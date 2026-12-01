@@ -46,6 +46,12 @@ c2c:
   idem_ttl: 24h
   # 单聊文本消息最大字节数（默认 8KB）
   max_text_bytes: 8192
+  # 单次漫游拉取条数上限（服务端夹紧）
+  max_roam_count: 100
+  # 发送方可撤回的时限窗口
+  revoke_window: 2m
+  # Redis 已读游标 TTL（S4 将镜像到 MySQL conversations）
+  read_cursor_ttl: 720h
 
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）

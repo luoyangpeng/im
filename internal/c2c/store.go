@@ -15,6 +15,15 @@ import (
 const (
 	seqKeyFmt  = "seq:c2c:%s:%s"    // 会话序列号键：seq:c2c:{sdk_app_id}:{conv_key}
 	idemKeyFmt = "idem:%s:%s:%s:%s" // 幂等缓存键：idem:{sdk_app_id}:{from_id}:{to_id}:{client_msg_id}
+	readKeyFmt = "read:%s:%s:%s"    // 已读游标键：read:{sdk_app_id}:{user_id}:{peer_id}
+
+	// RoamOlder 表示向更早消息方向拉取（msg_seq 严格小于游标，结果按降序）。
+	RoamOlder = "older"
+	// RoamNewer 表示向更新消息方向拉取（msg_seq 严格大于游标，结果按升序）。
+	RoamNewer = "newer"
+
+	statusNormal  = "normal"
+	statusRevoked = "revoked"
 
 	mysqlErrDuplicateEntry uint16 = 1062
 )
@@ -35,6 +44,21 @@ return 0
 	initAndIncrScript = redis.NewScript(`
 redis.call("SETNX", KEYS[1], ARGV[1])
 return redis.call("INCR", KEYS[1])
+`)
+
+	// advanceReadScript 仅当新游标严格大于旧值时更新已读 seq，并刷新 TTL；返回推进后的游标值。
+	advanceReadScript = redis.NewScript(`
+local cur = redis.call("GET", KEYS[1])
+local next = tonumber(ARGV[1])
+if cur then
+	local n = tonumber(cur)
+	if n ~= nil and n >= next then
+		redis.call("PEXPIRE", KEYS[1], ARGV[2])
+		return n
+	end
+end
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
+return next
 `)
 )
 
@@ -232,4 +256,190 @@ func (s *Store) SetIdem(ctx context.Context, sdkAppID, fromID, toID, clientMsgID
 		return fmt.Errorf("set idem: %w", err)
 	}
 	return nil
+}
+
+// FindByMsgID 按 (sdk_app_id, msg_id) 精确定位消息；未命中返回 (nil, nil)。
+func (s *Store) FindByMsgID(ctx context.Context, sdkAppID, msgID string) (*Message, error) {
+	var (
+		msg        Message
+		contentRaw []byte
+		createdAt  time.Time
+		revokedAt  sql.NullTime
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
+       msg_seq, msg_type, content, status, created_at, revoked_at
+FROM c2c_messages
+WHERE sdk_app_id = ? AND msg_id = ?
+LIMIT 1`,
+		sdkAppID, msgID,
+	).Scan(
+		&msg.SDKAppID,
+		&msg.MsgID,
+		&msg.ClientMsgID,
+		&msg.FromID,
+		&msg.ToID,
+		&msg.ConvKey,
+		&msg.MsgSeq,
+		&msg.MsgType,
+		&contentRaw,
+		&msg.Status,
+		&createdAt,
+		&revokedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find by msg_id: %w", err)
+	}
+	if err := json.Unmarshal(contentRaw, &msg.Content); err != nil {
+		return nil, fmt.Errorf("unmarshal message content: %w", err)
+	}
+	msg.CreatedAt = createdAt.UTC()
+	if revokedAt.Valid {
+		t := revokedAt.Time.UTC()
+		msg.RevokedAt = &t
+	}
+	return &msg, nil
+}
+
+// ListByConvSeq 按会话游标分页拉取消息，limit 为服务端已夹紧的上限。
+// direction=older：msg_seq < lastSeq（lastSeq<=0 时从最新端起），结果按 msg_seq 降序；
+// direction=newer：msg_seq > lastSeq，结果按 msg_seq 升序。
+// 实际查询 LIMIT=limit+1，多取一条供调用方判断 has_more；返回条数可能大于 limit。
+func (s *Store) ListByConvSeq(ctx context.Context, sdkAppID, convKey string, lastSeq int64, limit int, direction string) ([]*Message, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("list by conv seq: invalid limit %d", limit)
+	}
+	fetchLimit := limit + 1
+
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	switch direction {
+	case RoamNewer:
+		rows, err = s.db.QueryContext(ctx, `
+SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
+       msg_seq, msg_type, content, status, created_at, revoked_at
+FROM c2c_messages
+WHERE sdk_app_id = ? AND conv_key = ? AND msg_seq > ?
+ORDER BY msg_seq ASC
+LIMIT ?`,
+			sdkAppID, convKey, lastSeq, fetchLimit,
+		)
+	default: // RoamOlder
+		upper := lastSeq
+		if upper <= 0 {
+			upper = 1<<63 - 1 // int64 最大值，表示从最新端起拉
+		}
+		rows, err = s.db.QueryContext(ctx, `
+SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
+       msg_seq, msg_type, content, status, created_at, revoked_at
+FROM c2c_messages
+WHERE sdk_app_id = ? AND conv_key = ? AND msg_seq < ?
+ORDER BY msg_seq DESC
+LIMIT ?`,
+			sdkAppID, convKey, upper, fetchLimit,
+		)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list by conv seq: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*Message, 0, fetchLimit)
+	for rows.Next() {
+		var (
+			msg        Message
+			contentRaw []byte
+			createdAt  time.Time
+			revokedAt  sql.NullTime
+		)
+		if err := rows.Scan(
+			&msg.SDKAppID,
+			&msg.MsgID,
+			&msg.ClientMsgID,
+			&msg.FromID,
+			&msg.ToID,
+			&msg.ConvKey,
+			&msg.MsgSeq,
+			&msg.MsgType,
+			&contentRaw,
+			&msg.Status,
+			&createdAt,
+			&revokedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan roam row: %w", err)
+		}
+		if err := json.Unmarshal(contentRaw, &msg.Content); err != nil {
+			return nil, fmt.Errorf("unmarshal roam content: %w", err)
+		}
+		msg.CreatedAt = createdAt.UTC()
+		if revokedAt.Valid {
+			t := revokedAt.Time.UTC()
+			msg.RevokedAt = &t
+		}
+		cp := msg
+		out = append(out, &cp)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate roam rows: %w", err)
+	}
+	return out, nil
+}
+
+// MarkRevoked 将指定消息标记为撤回；仅当当前 status 仍为 normal 时更新成功。
+// 返回 affected 行数：0 表示消息不存在或已撤回。
+func (s *Store) MarkRevoked(ctx context.Context, sdkAppID, msgID string, revokedAt time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+UPDATE c2c_messages
+SET status = ?, revoked_at = ?
+WHERE sdk_app_id = ? AND msg_id = ? AND status = ?`,
+		statusRevoked, revokedAt.UTC(), sdkAppID, msgID, statusNormal,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("mark revoked: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("mark revoked rows affected: %w", err)
+	}
+	return n, nil
+}
+
+func readKey(sdkAppID, userID, peerID string) string {
+	return fmt.Sprintf(readKeyFmt, sdkAppID, userID, peerID)
+}
+
+// GetReadSeq 读取用户对指定对端的已读游标；键不存在时返回 0。
+func (s *Store) GetReadSeq(ctx context.Context, sdkAppID, userID, peerID string) (int64, error) {
+	val, err := s.rdb.Get(ctx, readKey(sdkAppID, userID, peerID)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("get read seq: %w", err)
+	}
+	return val, nil
+}
+
+// AdvanceReadSeq 单调推进已读游标并刷新 TTL，返回推进后的最终游标值。
+func (s *Store) AdvanceReadSeq(ctx context.Context, sdkAppID, userID, peerID string, readSeq int64, ttl time.Duration) (int64, error) {
+	if readSeq <= 0 {
+		return 0, fmt.Errorf("advance read seq: invalid read_seq %d", readSeq)
+	}
+	if ttl <= 0 {
+		return 0, fmt.Errorf("advance read seq: invalid ttl %s", ttl)
+	}
+	px := ttl.Milliseconds()
+	if px <= 0 {
+		return 0, fmt.Errorf("advance read seq: ttl too small")
+	}
+	val, err := advanceReadScript.Run(ctx, s.rdb, []string{readKey(sdkAppID, userID, peerID)}, readSeq, px).Int64()
+	if err != nil {
+		return 0, fmt.Errorf("advance read seq: %w", err)
+	}
+	return val, nil
 }

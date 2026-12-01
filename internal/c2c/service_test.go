@@ -18,16 +18,20 @@ import (
 type memStore struct {
 	mu           sync.Mutex
 	idem         map[string]IdemResult
-	msgs         map[string]*Message
+	msgs         map[string]*Message // key: sdk|from|to|client_msg_id
+	byMsgID      map[string]*Message // key: sdk|msg_id
 	seqs         map[string]int64
+	reads        map[string]int64 // key: sdk|user|peer
 	insertDupErr bool
 }
 
 func newMemStore() *memStore {
 	return &memStore{
-		idem: make(map[string]IdemResult),
-		msgs: make(map[string]*Message),
-		seqs: make(map[string]int64),
+		idem:    make(map[string]IdemResult),
+		msgs:    make(map[string]*Message),
+		byMsgID: make(map[string]*Message),
+		seqs:    make(map[string]int64),
+		reads:   make(map[string]int64),
 	}
 }
 
@@ -81,7 +85,96 @@ func (m *memStore) Insert(_ context.Context, msg *Message) error {
 	}
 	cp := *msg
 	m.msgs[k] = &cp
+	m.byMsgID[msg.SDKAppID+"|"+msg.MsgID] = &cp
 	return nil
+}
+
+func (m *memStore) FindByMsgID(_ context.Context, sdkAppID, msgID string) (*Message, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	msg, ok := m.byMsgID[sdkAppID+"|"+msgID]
+	if !ok {
+		return nil, nil
+	}
+	cp := *msg
+	if msg.RevokedAt != nil {
+		t := *msg.RevokedAt
+		cp.RevokedAt = &t
+	}
+	return &cp, nil
+}
+
+func (m *memStore) ListByConvSeq(_ context.Context, sdkAppID, convKey string, lastSeq int64, limit int, direction string) ([]*Message, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var matched []*Message
+	for _, msg := range m.msgs {
+		if msg.SDKAppID != sdkAppID || msg.ConvKey != convKey {
+			continue
+		}
+		switch direction {
+		case RoamNewer:
+			if msg.MsgSeq > lastSeq {
+				cp := *msg
+				matched = append(matched, &cp)
+			}
+		default:
+			upper := lastSeq
+			if upper <= 0 {
+				upper = 1<<63 - 1
+			}
+			if msg.MsgSeq < upper {
+				cp := *msg
+				matched = append(matched, &cp)
+			}
+		}
+	}
+	// 简单排序
+	for i := 0; i < len(matched); i++ {
+		for j := i + 1; j < len(matched); j++ {
+			less := matched[i].MsgSeq < matched[j].MsgSeq
+			if direction != RoamNewer {
+				less = matched[i].MsgSeq > matched[j].MsgSeq
+			}
+			if !less {
+				matched[i], matched[j] = matched[j], matched[i]
+			}
+		}
+	}
+	if len(matched) > limit+1 {
+		matched = matched[:limit+1]
+	}
+	return matched, nil
+}
+
+func (m *memStore) MarkRevoked(_ context.Context, sdkAppID, msgID string, revokedAt time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	msg, ok := m.byMsgID[sdkAppID+"|"+msgID]
+	if !ok || msg.Status != statusNormal {
+		return 0, nil
+	}
+	t := revokedAt.UTC()
+	msg.Status = statusRevoked
+	msg.RevokedAt = &t
+	return 1, nil
+}
+
+func (m *memStore) GetReadSeq(_ context.Context, sdkAppID, userID, peerID string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reads[sdkAppID+"|"+userID+"|"+peerID], nil
+}
+
+func (m *memStore) AdvanceReadSeq(_ context.Context, sdkAppID, userID, peerID string, readSeq int64, _ time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := sdkAppID + "|" + userID + "|" + peerID
+	if cur := m.reads[k]; cur >= readSeq {
+		return cur, nil
+	}
+	m.reads[k] = readSeq
+	return readSeq, nil
 }
 
 type pushRecord struct {
@@ -120,6 +213,8 @@ func newTestService(store MessageStore, pusher Pusher) *Service {
 	cfg := config.Default()
 	cfg.Auth.Secrets = map[string]string{"10001": "s1"}
 	cfg.C2C.MaxTextBytes = 32
+	cfg.C2C.RevokeWindow = 2 * time.Minute
+	cfg.C2C.MaxRoamCount = 50
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	return New(cfg, store, pusher, logger, &metrics.Counters{})
 }
@@ -242,4 +337,131 @@ func (r *raceFallbackStore) FindByClientMsgID(ctx context.Context, sdkAppID, fro
 		return nil, nil
 	}
 	return r.memStore.FindByClientMsgID(ctx, sdkAppID, fromID, toID, clientMsgID)
+}
+
+func TestRoamValidationAndPaging(t *testing.T) {
+	store := newMemStore()
+	svc := newTestService(store, &memPusher{})
+
+	// 预置 3 条消息
+	for i := int64(1); i <= 3; i++ {
+		msg := &Message{
+			SDKAppID:    "10001",
+			MsgID:       "m_" + string(rune('a'+i-1)),
+			ClientMsgID: "c_" + string(rune('a'+i-1)),
+			FromID:      "u_a",
+			ToID:        "u_b",
+			ConvKey:     ConvKey("u_a", "u_b"),
+			MsgSeq:      i,
+			MsgType:     MsgText,
+			Content:     map[string]any{"text": "t"},
+			Status:      statusNormal,
+			CreatedAt:   time.Now().UTC(),
+		}
+		if err := store.Insert(context.Background(), msg); err != nil {
+			t.Fatalf("seed insert: %v", err)
+		}
+	}
+
+	_, code := svc.Roam(context.Background(), "10001", "u_a", json.RawMessage(`{"peer":"u_a","count":10}`))
+	if code != errcode.C2CInvalidParam {
+		t.Fatalf("self peer should fail, got %d", code)
+	}
+
+	raw, code := svc.Roam(context.Background(), "10001", "u_a", json.RawMessage(`{"peer":"u_b","last_seq":0,"count":2,"direction":"older"}`))
+	if code != errcode.OK {
+		t.Fatalf("roam failed: %d", code)
+	}
+	resp := raw.(*RoamResp)
+	if !resp.HasMore || len(resp.Messages) != 2 || resp.Messages[0].MsgSeq != 3 || resp.Messages[1].MsgSeq != 2 {
+		t.Fatalf("unexpected older roam: %+v", resp)
+	}
+
+	raw2, code2 := svc.Roam(context.Background(), "10001", "u_a", json.RawMessage(`{"peer":"u_b","last_seq":1,"count":10,"direction":"newer"}`))
+	if code2 != errcode.OK {
+		t.Fatalf("newer roam failed: %d", code2)
+	}
+	resp2 := raw2.(*RoamResp)
+	if resp2.HasMore || len(resp2.Messages) != 2 || resp2.Messages[0].MsgSeq != 2 || resp2.Messages[1].MsgSeq != 3 {
+		t.Fatalf("unexpected newer roam: %+v", resp2)
+	}
+}
+
+func TestRevokeRules(t *testing.T) {
+	store := newMemStore()
+	pusher := &memPusher{}
+	svc := newTestService(store, pusher)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	fresh := &Message{
+		SDKAppID: "10001", MsgID: "m_fresh", ClientMsgID: "c_fresh",
+		FromID: "u_a", ToID: "u_b", ConvKey: ConvKey("u_a", "u_b"),
+		MsgSeq: 1, MsgType: MsgText, Content: map[string]any{"text": "hi"},
+		Status: statusNormal, CreatedAt: now,
+	}
+	old := &Message{
+		SDKAppID: "10001", MsgID: "m_old", ClientMsgID: "c_old",
+		FromID: "u_a", ToID: "u_b", ConvKey: ConvKey("u_a", "u_b"),
+		MsgSeq: 2, MsgType: MsgText, Content: map[string]any{"text": "old"},
+		Status: statusNormal, CreatedAt: now.Add(-3 * time.Minute),
+	}
+	_ = store.Insert(context.Background(), fresh)
+	_ = store.Insert(context.Background(), old)
+
+	_, code := svc.Revoke(context.Background(), "10001", "u_b", json.RawMessage(`{"msg_id":"m_fresh"}`))
+	if code != errcode.C2CRevokeDenied {
+		t.Fatalf("peer revoke want denied, got %d", code)
+	}
+
+	_, code = svc.Revoke(context.Background(), "10001", "u_a", json.RawMessage(`{"msg_id":"m_old"}`))
+	if code != errcode.C2CRevokeExpired {
+		t.Fatalf("expired revoke want %d, got %d", errcode.C2CRevokeExpired, code)
+	}
+
+	raw, code := svc.Revoke(context.Background(), "10001", "u_a", json.RawMessage(`{"msg_id":"m_fresh"}`))
+	if code != errcode.OK {
+		t.Fatalf("revoke failed: %d", code)
+	}
+	resp := raw.(*RevokeResp)
+	if resp.Duplicate || resp.MsgID != "m_fresh" || pusher.count() != 1 {
+		t.Fatalf("unexpected revoke resp: %+v pushes=%d", resp, pusher.count())
+	}
+	if pusher.records[0].cmd != "push.c2c.revoke" || pusher.records[0].userID != "u_b" {
+		t.Fatalf("unexpected revoke push: %+v", pusher.records[0])
+	}
+
+	raw2, code2 := svc.Revoke(context.Background(), "10001", "u_a", json.RawMessage(`{"msg_id":"m_fresh"}`))
+	if code2 != errcode.OK {
+		t.Fatalf("idempotent revoke failed: %d", code2)
+	}
+	if !raw2.(*RevokeResp).Duplicate || pusher.count() != 1 {
+		t.Fatalf("idempotent revoke should not re-push")
+	}
+}
+
+func TestReadAdvanceAndPush(t *testing.T) {
+	store := newMemStore()
+	pusher := &memPusher{}
+	svc := newTestService(store, pusher)
+
+	raw, code := svc.Read(context.Background(), "10001", "u_a", json.RawMessage(`{"peer":"u_b","read_seq":5}`))
+	if code != errcode.OK {
+		t.Fatalf("read failed: %d", code)
+	}
+	if raw.(*ReadResp).ReadSeq != 5 || pusher.count() != 1 {
+		t.Fatalf("unexpected first read: %+v pushes=%d", raw, pusher.count())
+	}
+	if pusher.records[0].cmd != "push.c2c.read" || pusher.records[0].userID != "u_b" {
+		t.Fatalf("unexpected read push: %+v", pusher.records[0])
+	}
+
+	raw2, code2 := svc.Read(context.Background(), "10001", "u_a", json.RawMessage(`{"peer":"u_b","read_seq":3}`))
+	if code2 != errcode.OK || raw2.(*ReadResp).ReadSeq != 5 || pusher.count() != 1 {
+		t.Fatalf("read should be monotonic: resp=%+v pushes=%d", raw2, pusher.count())
+	}
+
+	_, code3 := svc.Read(context.Background(), "10001", "u_a", json.RawMessage(`{"peer":"u_b","read_seq":8}`))
+	if code3 != errcode.OK || pusher.count() != 2 {
+		t.Fatalf("advance read should push again, pushes=%d", pusher.count())
+	}
 }

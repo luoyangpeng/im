@@ -1,4 +1,4 @@
-// Package c2c 实现单聊（C2C）消息发送、幂等去重、持久化及在线推送编排。
+// Package c2c 实现单聊（C2C）消息发送、漫游、撤回、已读回执、幂等去重、持久化及在线推送编排。
 package c2c
 
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -31,13 +32,18 @@ type Pusher interface {
 	PushToUser(sdkAppID, userID, cmd, pushID string, body any) int
 }
 
-// MessageStore 定义单聊服务依赖的最小持久化与幂等存储接口。
+// MessageStore 定义单聊服务依赖的最小持久化、幂等与已读游标存储接口。
 type MessageStore interface {
 	GetIdem(ctx context.Context, sdkAppID, fromID, toID, clientMsgID string) (*IdemResult, error)
 	SetIdem(ctx context.Context, sdkAppID, fromID, toID, clientMsgID string, res IdemResult, ttl time.Duration) error
 	FindByClientMsgID(ctx context.Context, sdkAppID, fromID, toID, clientMsgID string) (*Message, error)
+	FindByMsgID(ctx context.Context, sdkAppID, msgID string) (*Message, error)
 	NextSeq(ctx context.Context, sdkAppID, convKey string) (int64, error)
 	Insert(ctx context.Context, msg *Message) error
+	ListByConvSeq(ctx context.Context, sdkAppID, convKey string, lastSeq int64, limit int, direction string) ([]*Message, error)
+	MarkRevoked(ctx context.Context, sdkAppID, msgID string, revokedAt time.Time) (int64, error)
+	GetReadSeq(ctx context.Context, sdkAppID, userID, peerID string) (int64, error)
+	AdvanceReadSeq(ctx context.Context, sdkAppID, userID, peerID string, readSeq int64, ttl time.Duration) (int64, error)
 }
 
 // Service 编排单聊消息核心业务流程。
@@ -224,4 +230,274 @@ func (s *Service) validateSendReq(fromID string, req *SendReq) int {
 		return errcode.C2CInvalidParam
 	}
 	return errcode.OK
+}
+
+// RoamReq 表示客户端 c2c.roam 命令的请求体。
+type RoamReq struct {
+	Peer      string `json:"peer"`
+	LastSeq   int64  `json:"last_seq"`
+	Count     int    `json:"count"`
+	Direction string `json:"direction"`
+}
+
+// RoamMsg 表示漫游响应中的单条消息视图。
+type RoamMsg struct {
+	MsgID       string         `json:"msg_id"`
+	ClientMsgID string         `json:"client_msg_id"`
+	FromID      string         `json:"from_id"`
+	ToID        string         `json:"to_id"`
+	MsgSeq      int64          `json:"msg_seq"`
+	MsgType     int            `json:"msg_type"`
+	Content     map[string]any `json:"content"`
+	Status      string         `json:"status"`
+	CreatedAt   time.Time      `json:"created_at"`
+	RevokedAt   *time.Time     `json:"revoked_at,omitempty"`
+}
+
+// RoamResp 表示服务端对 c2c.roam 命令的响应体。
+type RoamResp struct {
+	Peer     string    `json:"peer"`
+	Messages []RoamMsg `json:"messages"`
+	HasMore  bool      `json:"has_more"`
+}
+
+// Roam 按会话游标拉取历史消息，供断线重连与本地空洞补齐。
+func (s *Service) Roam(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+	var req RoamReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		s.metrics.C2CRoamFail.Add(1)
+		return nil, errcode.C2CInvalidParam
+	}
+	if code := s.validateRoamReq(userID, &req); code != errcode.OK {
+		s.metrics.C2CRoamFail.Add(1)
+		return nil, code
+	}
+
+	limit := req.Count
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > s.cfg.C2C.MaxRoamCount {
+		limit = s.cfg.C2C.MaxRoamCount
+	}
+
+	convKey := ConvKey(userID, req.Peer)
+	rows, err := s.store.ListByConvSeq(ctx, sdkAppID, convKey, req.LastSeq, limit, req.Direction)
+	if err != nil {
+		s.log.Error("c2c roam list failed", "sdk_app_id", sdkAppID, "user", userID, "peer", req.Peer, "err", err)
+		s.metrics.C2CRoamFail.Add(1)
+		return nil, errcode.Internal
+	}
+
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	msgs := make([]RoamMsg, 0, len(rows))
+	for _, m := range rows {
+		msgs = append(msgs, RoamMsg{
+			MsgID:       m.MsgID,
+			ClientMsgID: m.ClientMsgID,
+			FromID:      m.FromID,
+			ToID:        m.ToID,
+			MsgSeq:      m.MsgSeq,
+			MsgType:     m.MsgType,
+			Content:     m.Content,
+			Status:      m.Status,
+			CreatedAt:   m.CreatedAt,
+			RevokedAt:   m.RevokedAt,
+		})
+	}
+
+	s.metrics.C2CRoamOK.Add(1)
+	return &RoamResp{Peer: req.Peer, Messages: msgs, HasMore: hasMore}, errcode.OK
+}
+
+func (s *Service) validateRoamReq(userID string, req *RoamReq) int {
+	if req.Peer == "" || strings.Contains(req.Peer, ":") || req.Peer == userID {
+		return errcode.C2CInvalidParam
+	}
+	if req.LastSeq < 0 {
+		return errcode.C2CInvalidParam
+	}
+	if req.Direction == "" {
+		req.Direction = RoamOlder
+	}
+	if req.Direction != RoamOlder && req.Direction != RoamNewer {
+		return errcode.C2CInvalidParam
+	}
+	return errcode.OK
+}
+
+// RevokeReq 表示客户端 c2c.revoke 命令的请求体。
+type RevokeReq struct {
+	MsgID string `json:"msg_id"`
+}
+
+// RevokeResp 表示服务端对 c2c.revoke 命令的响应体。
+type RevokeResp struct {
+	MsgID     string    `json:"msg_id"`
+	MsgSeq    int64     `json:"msg_seq"`
+	Peer      string    `json:"peer"`
+	RevokedAt time.Time `json:"revoked_at"`
+	Duplicate bool      `json:"duplicate,omitempty"`
+}
+
+// Revoke 处理发送方时限撤回：校验归属与窗口后更新 status，并向对端下行 push.c2c.revoke。
+// TODO(S4): 撤回后刷新会话摘要，并按配置决定是否回退未读。
+func (s *Service) Revoke(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+	var req RevokeReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.C2CInvalidParam
+	}
+	if req.MsgID == "" || strings.Contains(req.MsgID, ":") {
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.C2CInvalidParam
+	}
+
+	msg, err := s.store.FindByMsgID(ctx, sdkAppID, req.MsgID)
+	if err != nil {
+		s.log.Error("c2c revoke find failed", "sdk_app_id", sdkAppID, "user", userID, "msg_id", req.MsgID, "err", err)
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.Internal
+	}
+	if msg == nil || (msg.FromID != userID && msg.ToID != userID) {
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.C2CMsgNotFound
+	}
+	if msg.FromID != userID {
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.C2CRevokeDenied
+	}
+
+	peer := msg.ToID
+	if msg.Status == statusRevoked && msg.RevokedAt != nil {
+		s.metrics.C2CRevokeOK.Add(1)
+		return &RevokeResp{
+			MsgID:     msg.MsgID,
+			MsgSeq:    msg.MsgSeq,
+			Peer:      peer,
+			RevokedAt: *msg.RevokedAt,
+			Duplicate: true,
+		}, errcode.OK
+	}
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if now.Sub(msg.CreatedAt) > s.cfg.C2C.RevokeWindow {
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.C2CRevokeExpired
+	}
+
+	affected, err := s.store.MarkRevoked(ctx, sdkAppID, msg.MsgID, now)
+	if err != nil {
+		s.log.Error("c2c revoke update failed", "sdk_app_id", sdkAppID, "user", userID, "msg_id", msg.MsgID, "err", err)
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.Internal
+	}
+	if affected == 0 {
+		// 并发下可能已被撤回，回查后按幂等成功返回。
+		latest, e2 := s.store.FindByMsgID(ctx, sdkAppID, msg.MsgID)
+		if e2 != nil {
+			s.log.Error("c2c revoke refetch failed", "sdk_app_id", sdkAppID, "msg_id", msg.MsgID, "err", e2)
+			s.metrics.C2CRevokeFail.Add(1)
+			return nil, errcode.Internal
+		}
+		if latest != nil && latest.Status == statusRevoked && latest.RevokedAt != nil {
+			s.metrics.C2CRevokeOK.Add(1)
+			return &RevokeResp{
+				MsgID:     latest.MsgID,
+				MsgSeq:    latest.MsgSeq,
+				Peer:      peer,
+				RevokedAt: *latest.RevokedAt,
+				Duplicate: true,
+			}, errcode.OK
+		}
+		s.metrics.C2CRevokeFail.Add(1)
+		return nil, errcode.C2CMsgNotFound
+	}
+
+	pushBody := map[string]any{
+		"msg_id":     msg.MsgID,
+		"msg_seq":    msg.MsgSeq,
+		"from_id":    msg.FromID,
+		"to_id":      msg.ToID,
+		"peer":       msg.FromID, // 接收方视角的会话对方
+		"revoked_at": now,
+	}
+	n := s.pusher.PushToUser(sdkAppID, peer, "push.c2c.revoke", fmt.Sprintf("p_rev_%s", msg.MsgID), pushBody)
+	s.log.Info("c2c.revoke",
+		"sdk_app_id", sdkAppID,
+		"user", userID,
+		"peer", peer,
+		"msg_id", msg.MsgID,
+		"seq", msg.MsgSeq,
+		"pushed", n,
+	)
+	s.metrics.C2CRevokeOK.Add(1)
+	return &RevokeResp{MsgID: msg.MsgID, MsgSeq: msg.MsgSeq, Peer: peer, RevokedAt: now}, errcode.OK
+}
+
+// ReadReq 表示客户端 c2c.read 命令的请求体。
+type ReadReq struct {
+	Peer    string `json:"peer"`
+	ReadSeq int64  `json:"read_seq"`
+}
+
+// ReadResp 表示服务端对 c2c.read 命令的响应体。
+type ReadResp struct {
+	Peer    string `json:"peer"`
+	ReadSeq int64  `json:"read_seq"`
+}
+
+// Read 上报单聊已读游标：单调推进 Redis 游标并向对端下行 push.c2c.read。
+// TODO(S4): 联动清理会话未读并写 MySQL conversations 镜像。
+func (s *Service) Read(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+	var req ReadReq
+	if err := json.Unmarshal(body, &req); err != nil {
+		s.metrics.C2CReadFail.Add(1)
+		return nil, errcode.C2CInvalidParam
+	}
+	if req.Peer == "" || strings.Contains(req.Peer, ":") || req.Peer == userID {
+		s.metrics.C2CReadFail.Add(1)
+		return nil, errcode.C2CInvalidParam
+	}
+	if req.ReadSeq <= 0 || req.ReadSeq > math.MaxInt64/2 {
+		s.metrics.C2CReadFail.Add(1)
+		return nil, errcode.C2CInvalidParam
+	}
+
+	oldSeq, err := s.store.GetReadSeq(ctx, sdkAppID, userID, req.Peer)
+	if err != nil {
+		s.log.Error("c2c read get failed", "sdk_app_id", sdkAppID, "user", userID, "peer", req.Peer, "err", err)
+		s.metrics.C2CReadFail.Add(1)
+		return nil, errcode.Internal
+	}
+
+	finalSeq, err := s.store.AdvanceReadSeq(ctx, sdkAppID, userID, req.Peer, req.ReadSeq, s.cfg.C2C.ReadCursorTTL)
+	if err != nil {
+		s.log.Error("c2c read advance failed", "sdk_app_id", sdkAppID, "user", userID, "peer", req.Peer, "err", err)
+		s.metrics.C2CReadFail.Add(1)
+		return nil, errcode.Internal
+	}
+
+	// 仅在游标实际推进时通知对端，避免重复上报打扰。
+	if finalSeq > oldSeq {
+		pushBody := map[string]any{
+			"from_id":  userID,
+			"peer":     userID,
+			"read_seq": finalSeq,
+		}
+		n := s.pusher.PushToUser(sdkAppID, req.Peer, "push.c2c.read", fmt.Sprintf("p_read_%s_%s_%d", userID, req.Peer, finalSeq), pushBody)
+		s.log.Info("c2c.read",
+			"sdk_app_id", sdkAppID,
+			"user", userID,
+			"peer", req.Peer,
+			"read_seq", finalSeq,
+			"pushed", n,
+		)
+	}
+
+	s.metrics.C2CReadOK.Add(1)
+	return &ReadResp{Peer: req.Peer, ReadSeq: finalSeq}, errcode.OK
 }

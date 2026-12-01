@@ -411,6 +411,7 @@ AVChatRoom 可写入短期表或不落库，仅走实时通道。
 | `seq:group:{app}:{group_id}` | String(Int) | 群聊递增序列号（缺失时从 `group_messages` 回源初始化） | 长期（热键常驻） |
 | `unread:{app}:{user}:{conv}` | String/Int | 会话未读 | 长期 |
 | `unread_total:{app}:{user}` | String/Int | 总未读 | 长期 |
+| `read:{app}:{user}:{peer}` | String(Int) | 单聊已读游标（`self_read_seq` 热路径；仅单调递增） | 可配（默认 30d，S4 将镜像到 MySQL `conversations`） |
 | `idem:{app}:{from}:{to}:{client_msg_id}` | String(JSON) | 单聊发送去重（含 `msg_id`/`msg_seq`/`created_at`） | 24h |
 | `idem:group:{app}:{group}:{from}:{client_msg_id}` | String(JSON) | 群聊发送去重 | 24h |
 | `rl:{app}:{user}:{api}` | String | 限流计数 | 窗口 |

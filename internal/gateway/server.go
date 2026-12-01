@@ -31,6 +31,9 @@ type Authenticator interface {
 // C2CHandler 定义网关对单聊领域的最小依赖接口。
 type C2CHandler interface {
 	Send(ctx context.Context, sdkAppID, fromID string, body json.RawMessage) (any, int)
+	Roam(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Revoke(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Read(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 }
 
 // Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
@@ -243,6 +246,12 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 		s.replyCode(c, f, errcode.OK, "ok", nil)
 	case "c2c.send":
 		s.handleC2CSend(c, f)
+	case "c2c.roam":
+		s.handleC2CRoam(c, f)
+	case "c2c.revoke":
+		s.handleC2CRevoke(c, f)
+	case "c2c.read":
+		s.handleC2CRead(c, f)
 	default:
 		s.replyCode(c, f, errcode.AuthUnknownCommand, errcode.Message(errcode.AuthUnknownCommand), nil)
 	}
@@ -426,7 +435,7 @@ func (s *Server) handleLogout(c *Conn, f *Frame) {
 	c.CloseGraceful()
 }
 
-func (s *Server) handleC2CSend(c *Conn, f *Frame) {
+func (s *Server) handleC2CCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
 	sess := c.Session()
 	if !sess.LoggedIn {
 		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
@@ -440,8 +449,32 @@ func (s *Server) handleC2CSend(c *Conn, f *Frame) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	body, code := s.c2c.Send(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
 	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handleC2CSend(c *Conn, f *Frame) {
+	s.handleC2CCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.c2c.Send(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleC2CRoam(c *Conn, f *Frame) {
+	s.handleC2CCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.c2c.Roam(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleC2CRevoke(c *Conn, f *Frame) {
+	s.handleC2CCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.c2c.Revoke(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleC2CRead(c *Conn, f *Frame) {
+	s.handleC2CCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.c2c.Read(ctx, sdkAppID, userID, body)
+	})
 }
 
 func (s *Server) replyCode(c *Conn, req *Frame, code int, msg string, body any) {

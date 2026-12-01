@@ -1,4 +1,4 @@
-// e2e 为 S0–S2 切片的端到端验收脚本。
+// e2e 为 S0–S3 切片的端到端验收脚本。
 // 前置依赖：本机已启动 MySQL、Redis 及监听在 127.0.0.1:8080 的 IM 服务。
 // 用法：go run ./scripts/e2e
 package main
@@ -73,26 +73,33 @@ func send(c *websocket.Conn, f frame) {
 }
 
 func readUntil(c *websocket.Conn, pred func(frame) bool) frame {
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	// gorilla/websocket 在任意 Read 错误（含超时）后禁止再次 Read，因此整段等待只设一次 deadline。
+	_ = c.SetReadDeadline(time.Now().Add(8 * time.Second))
+	defer c.SetReadDeadline(time.Time{})
+	for {
 		var f frame
 		if err := c.ReadJSON(&f); err != nil {
-			continue
+			panic(fmt.Sprintf("read frame failed: %v", err))
 		}
 		if pred(f) {
 			return f
 		}
 	}
-	panic("timeout waiting frame")
 }
 
-func assertNoFrame(c *websocket.Conn, wait time.Duration) {
-	_ = c.SetReadDeadline(time.Now().Add(wait))
+func drainNoFrame(c **websocket.Conn, user, platform, device string, wait time.Duration) {
+	// 负向探测会不可避免地触发读超时并毒化连接，因此探测后重建该端连接。
+	old := *c
+	_ = old.SetReadDeadline(time.Now().Add(wait))
 	var f frame
-	if err := c.ReadJSON(&f); err == nil {
+	err := old.ReadJSON(&f)
+	_ = old.Close()
+	if err == nil {
 		panic(fmt.Sprintf("unexpected frame received: cmd=%s push_id=%s", f.Cmd, f.PushID))
 	}
+	next := dial()
+	login(next, user, platform, device)
+	*c = next
 }
 
 func login(c *websocket.Conn, user, platform, device string) frame {
@@ -239,7 +246,8 @@ func main() {
 	if !resp2.Duplicate || resp2.MsgID != resp1.MsgID || resp2.MsgSeq != resp1.MsgSeq || !resp2.CreatedAt.Equal(resp1.CreatedAt) {
 		panic(fmt.Sprintf("idempotency mismatch: first=%+v second=%+v", resp1, resp2))
 	}
-	assertNoFrame(b, 300*time.Millisecond)
+	drainNoFrame(&b, "u_b", "web", "dev_b2", 300*time.Millisecond)
+	defer b.Close()
 	fmt.Println("[ok] S2: duplicate client_msg_id idempotent + no duplicate push")
 
 	// S2: 自发自收应被拒绝
@@ -257,7 +265,7 @@ func main() {
 	}
 	fmt.Println("[ok] S2: self send rejected")
 
-	// S2: B -> A2 文本消息
+	// S2: B -> A2 文本消息（先读发送方 ack，再读接收方 push，避免两端互相阻塞）
 	clientMsgID2 := "c_" + uuid.NewString()
 	sendBody2, _ := json.Marshal(map[string]any{
 		"to":            "u_a",
@@ -267,12 +275,107 @@ func main() {
 	})
 	reqID3 := uuid.NewString()
 	send(b, frame{Cmd: "c2c.send", ReqID: reqID3, Body: sendBody2})
-	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
 	ack3 := readUntil(b, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == reqID3 })
 	if ack3.codeVal() != errcode.OK {
-		panic("B->A failed")
+		panic(fmt.Sprintf("B->A failed: %d %s", ack3.codeVal(), ack3.Msg))
 	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
 	fmt.Println("[ok] S2: B->A text")
+
+	// S3: 漫游拉取应包含双方互发消息，且顺序按 older 降序
+	roamReqID := uuid.NewString()
+	roamBody, _ := json.Marshal(map[string]any{
+		"peer":      "u_b",
+		"last_seq":  0,
+		"count":     10,
+		"direction": "older",
+	})
+	send(a2, frame{Cmd: "c2c.roam", ReqID: roamReqID, Body: roamBody})
+	roamAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.roam" && f.ReqID == roamReqID })
+	if roamAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("roam failed: %d %s", roamAck.codeVal(), roamAck.Msg))
+	}
+	var roamResp struct {
+		Peer     string `json:"peer"`
+		Messages []struct {
+			MsgID  string `json:"msg_id"`
+			MsgSeq int64  `json:"msg_seq"`
+			Status string `json:"status"`
+		} `json:"messages"`
+		HasMore bool `json:"has_more"`
+	}
+	must(json.Unmarshal(roamAck.Body, &roamResp))
+	if len(roamResp.Messages) < 2 {
+		panic(fmt.Sprintf("roam expected >=2 messages, got %d", len(roamResp.Messages)))
+	}
+	if roamResp.Messages[0].MsgSeq < roamResp.Messages[1].MsgSeq {
+		panic("roam older direction should be descending by msg_seq")
+	}
+	fmt.Println("[ok] S3: c2c.roam older")
+
+	// S3: A 撤回刚发送的消息，B 收到 push.c2c.revoke
+	revokeReqID := uuid.NewString()
+	revokeBody, _ := json.Marshal(map[string]any{"msg_id": resp1.MsgID})
+	send(a2, frame{Cmd: "c2c.revoke", ReqID: revokeReqID, Body: revokeBody})
+	revokePush := readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.revoke" })
+	revokeAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.revoke" && f.ReqID == revokeReqID })
+	if revokeAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("revoke failed: %d %s", revokeAck.codeVal(), revokeAck.Msg))
+	}
+	var revokePushBody struct {
+		MsgID  string `json:"msg_id"`
+		MsgSeq int64  `json:"msg_seq"`
+	}
+	must(json.Unmarshal(revokePush.Body, &revokePushBody))
+	if revokePushBody.MsgID != resp1.MsgID || revokePushBody.MsgSeq != resp1.MsgSeq {
+		panic(fmt.Sprintf("revoke push mismatch: %+v want msg_id=%s seq=%d", revokePushBody, resp1.MsgID, resp1.MsgSeq))
+	}
+	fmt.Println("[ok] S3: c2c.revoke + push.c2c.revoke")
+
+	// S3: 漫游可见撤回状态
+	roamReqID2 := uuid.NewString()
+	send(a2, frame{Cmd: "c2c.roam", ReqID: roamReqID2, Body: roamBody})
+	roamAck2 := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.roam" && f.ReqID == roamReqID2 })
+	if roamAck2.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("roam after revoke failed: %d", roamAck2.codeVal()))
+	}
+	must(json.Unmarshal(roamAck2.Body, &roamResp))
+	foundRevoked := false
+	for _, m := range roamResp.Messages {
+		if m.MsgID == resp1.MsgID {
+			if m.Status != "revoked" {
+				panic(fmt.Sprintf("revoked msg status=%q, want revoked", m.Status))
+			}
+			foundRevoked = true
+			break
+		}
+	}
+	if !foundRevoked {
+		panic("revoked message missing from roam")
+	}
+	fmt.Println("[ok] S3: roam shows revoked status")
+
+	// S3: B 上报已读，A 收到 push.c2c.read
+	readReqID := uuid.NewString()
+	readBody, _ := json.Marshal(map[string]any{
+		"peer":     "u_a",
+		"read_seq": resp1.MsgSeq,
+	})
+	send(b, frame{Cmd: "c2c.read", ReqID: readReqID, Body: readBody})
+	readPush := readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.read" })
+	readAck := readUntil(b, func(f frame) bool { return f.Cmd == "c2c.read" && f.ReqID == readReqID })
+	if readAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("read failed: %d %s", readAck.codeVal(), readAck.Msg))
+	}
+	var readPushBody struct {
+		FromID  string `json:"from_id"`
+		ReadSeq int64  `json:"read_seq"`
+	}
+	must(json.Unmarshal(readPush.Body, &readPushBody))
+	if readPushBody.FromID != "u_b" || readPushBody.ReadSeq != resp1.MsgSeq {
+		panic(fmt.Sprintf("read push mismatch: %+v", readPushBody))
+	}
+	fmt.Println("[ok] S3: c2c.read + push.c2c.read")
 
 	// S1: 主动登出
 	logoutReqID := uuid.NewString()

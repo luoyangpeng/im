@@ -19,9 +19,12 @@ const (
 	RateLimited = 1100 // 请求触发限流
 
 	// 单聊 2000–2099
-	C2CInvalidParam = 2001 // 单聊请求参数缺失、格式错误或超限
-	C2CSendFailed   = 2002 // 单聊消息持久化失败
-	C2CNotSupported = 2003 // 当前切片不支持的消息类型
+	C2CInvalidParam  = 2001 // 单聊请求参数缺失、格式错误或超限
+	C2CSendFailed    = 2002 // 单聊消息持久化失败
+	C2CNotSupported  = 2003 // 当前切片不支持的消息类型
+	C2CMsgNotFound   = 2004 // 目标消息不存在或不属于当前会话参与方
+	C2CRevokeExpired = 2005 // 撤回超过允许时限
+	C2CRevokeDenied  = 2006 // 非消息发送方，无权撤回
 
 	// 内部错误 9000–9099
 	Internal = 9000 // 服务端内部错误
@@ -54,6 +57,12 @@ func Message(code int) string {
 		return "c2c send failed"
 	case C2CNotSupported:
 		return "message type not supported"
+	case C2CMsgNotFound:
+		return "c2c message not found"
+	case C2CRevokeExpired:
+		return "c2c revoke window expired"
+	case C2CRevokeDenied:
+		return "c2c revoke denied"
 	case Internal:
 		return "internal error"
 	default:

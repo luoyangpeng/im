@@ -21,6 +21,9 @@ const (
 
 	defaultMaxMessageBytes int64 = 64 * 1024
 	defaultMaxTextBytes    int   = 8 * 1024
+	defaultMaxRoamCount    int   = 100
+	defaultRevokeWindow          = 2 * time.Minute
+	defaultReadCursorTTL         = 30 * 24 * time.Hour
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -74,10 +77,13 @@ type AuthConfig struct {
 	Secrets          map[string]string `yaml:"secrets"`            // 租户密钥映射：sdk_app_id -> secret
 }
 
-// C2CConfig 定义单聊消息幂等与内容大小限制参数。
+// C2CConfig 定义单聊消息幂等、漫游、撤回与已读游标参数。
 type C2CConfig struct {
-	IdemTTL      time.Duration `yaml:"idem_ttl"`       // Redis 幂等键过期时间，默认 24h
-	MaxTextBytes int           `yaml:"max_text_bytes"` // 文本消息最大字节数，默认 8KB
+	IdemTTL       time.Duration `yaml:"idem_ttl"`        // Redis 幂等键过期时间，默认 24h
+	MaxTextBytes  int           `yaml:"max_text_bytes"`  // 文本消息最大字节数，默认 8KB
+	MaxRoamCount  int           `yaml:"max_roam_count"`  // 单次漫游拉取条数上限，默认 100
+	RevokeWindow  time.Duration `yaml:"revoke_window"`   // 发送方可撤回的时限窗口，默认 2m
+	ReadCursorTTL time.Duration `yaml:"read_cursor_ttl"` // Redis 已读游标 TTL，默认 30d
 }
 
 // LogConfig 定义日志输出配置。
@@ -135,8 +141,11 @@ func Default() *Config {
 			MultiLoginPolicy: MultiLoginKickSamePlatform,
 		},
 		C2C: C2CConfig{
-			IdemTTL:      24 * time.Hour,
-			MaxTextBytes: defaultMaxTextBytes,
+			IdemTTL:       24 * time.Hour,
+			MaxTextBytes:  defaultMaxTextBytes,
+			MaxRoamCount:  defaultMaxRoamCount,
+			RevokeWindow:  defaultRevokeWindow,
+			ReadCursorTTL: defaultReadCursorTTL,
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -257,6 +266,15 @@ func (c *Config) Validate() error {
 	}
 	if c.C2C.MaxTextBytes <= 0 {
 		c.C2C.MaxTextBytes = defaultMaxTextBytes
+	}
+	if c.C2C.MaxRoamCount <= 0 {
+		c.C2C.MaxRoamCount = defaultMaxRoamCount
+	}
+	if c.C2C.RevokeWindow <= 0 {
+		c.C2C.RevokeWindow = defaultRevokeWindow
+	}
+	if c.C2C.ReadCursorTTL <= 0 {
+		c.C2C.ReadCursorTTL = defaultReadCursorTTL
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second
