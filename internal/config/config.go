@@ -19,24 +19,28 @@ const (
 	// MultiLoginKickAll 表示任意端新登录时踢掉该账号所有旧连接。
 	MultiLoginKickAll = "kick_all"
 
-	defaultMaxMessageBytes       int64 = 64 * 1024
-	defaultMaxTextBytes          int   = 8 * 1024
-	defaultMaxCustomBytes        int   = 8 * 1024
-	defaultMaxRoamCount          int   = 100
-	defaultRevokeWindow                = 2 * time.Minute
-	defaultReadCursorTTL               = 30 * 24 * time.Hour
-	defaultMaxListCount          int   = 100
-	defaultUnreadTTL                   = 90 * 24 * time.Hour
-	defaultMediaMaxBytes         int64 = 50 * 1024 * 1024
-	defaultMediaUploadTTL              = 15 * time.Minute
-	defaultMediaTicketTTL              = time.Hour
-	defaultAdminSkew                   = 5 * time.Minute
-	defaultAdminNonceTTL               = 5 * time.Minute
-	defaultCallbackTimeout             = 2 * time.Second
-	defaultCallbackRetries             = 3
-	defaultBridgeMsgMapTTL             = 7 * 24 * time.Hour
-	defaultGroupMaxMember              = 200
-	defaultGroupMaxCreateMembers       = 40
+	defaultMaxMessageBytes          int64 = 64 * 1024
+	defaultMaxTextBytes             int   = 8 * 1024
+	defaultMaxCustomBytes           int   = 8 * 1024
+	defaultMaxRoamCount             int   = 100
+	defaultRevokeWindow                   = 2 * time.Minute
+	defaultReadCursorTTL                  = 30 * 24 * time.Hour
+	defaultMaxListCount             int   = 100
+	defaultUnreadTTL                      = 90 * 24 * time.Hour
+	defaultMediaMaxBytes            int64 = 50 * 1024 * 1024
+	defaultMediaUploadTTL                 = 15 * time.Minute
+	defaultMediaTicketTTL                 = time.Hour
+	defaultAdminSkew                      = 5 * time.Minute
+	defaultAdminNonceTTL                  = 5 * time.Minute
+	defaultCallbackTimeout                = 2 * time.Second
+	defaultCallbackRetries                = 3
+	defaultBridgeMsgMapTTL                = 7 * 24 * time.Hour
+	defaultGroupMaxMember                 = 200
+	defaultGroupMaxCreateMembers          = 40
+	defaultGroupMaxMemberPublic           = 200
+	defaultGroupMaxMemberMeeting          = 2000
+	defaultGroupMaxMemberAVChatRoom       = 100000
+	defaultGroupJoinRequestTTL            = 7 * 24 * time.Hour
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -113,14 +117,18 @@ type ConversationConfig struct {
 	RevokeUnreadRollback bool          `yaml:"revoke_unread_rollback"` // 撤回未读消息时是否回退接收方未读，默认 true
 }
 
-// GroupConfig 定义 Work 群成员上限、幂等与漫游参数。
+// GroupConfig 定义群成员上限、幂等与漫游参数（含 S10 多类型默认值）。
 type GroupConfig struct {
-	MaxMember        int           `yaml:"max_member"`         // 新建 Work 群默认成员上限，默认 200
-	MaxCreateMembers int           `yaml:"max_create_members"` // 建群/邀请单次最多附带成员数，默认 40
-	IdemTTL          time.Duration `yaml:"idem_ttl"`           // Redis 群消息幂等键过期时间，默认复用 c2c.idem_ttl
-	MaxRoamCount     int           `yaml:"max_roam_count"`     // 单次群漫游拉取条数上限，默认复用 c2c.max_roam_count
-	RevokeWindow     time.Duration `yaml:"revoke_window"`      // 群消息撤回时限，默认复用 c2c.revoke_window
-	MaxListCount     int           `yaml:"max_list_count"`     // 群列表/成员列表单次上限，默认 100
+	MaxMember           int           `yaml:"max_member"`            // 新建 Work 群默认成员上限，默认 200
+	MaxMemberPublic     int           `yaml:"max_member_public"`     // 新建 Public 群默认成员上限，默认 200
+	MaxMemberMeeting    int           `yaml:"max_member_meeting"`    // 新建 Meeting 群默认成员上限，默认 2000
+	MaxMemberAVChatRoom int           `yaml:"max_member_avchatroom"` // AVChatRoom 成员软上限（统计/夹紧），默认 100000
+	MaxCreateMembers    int           `yaml:"max_create_members"`    // 建群/邀请单次最多附带成员数，默认 40
+	JoinRequestTTL      time.Duration `yaml:"join_request_ttl"`      // Public 入群申请有效期，默认 7d
+	IdemTTL             time.Duration `yaml:"idem_ttl"`              // Redis 群消息幂等键过期时间，默认复用 c2c.idem_ttl
+	MaxRoamCount        int           `yaml:"max_roam_count"`        // 单次群漫游拉取条数上限，默认复用 c2c.max_roam_count
+	RevokeWindow        time.Duration `yaml:"revoke_window"`         // 群消息撤回时限，默认复用 c2c.revoke_window
+	MaxListCount        int           `yaml:"max_list_count"`        // 群列表/成员列表单次上限，默认 100
 }
 
 // MediaConfig 定义 S3 兼容对象存储预签名上传参数。
@@ -236,9 +244,13 @@ func Default() *Config {
 			RevokeUnreadRollback: true,
 		},
 		Group: GroupConfig{
-			MaxMember:        defaultGroupMaxMember,
-			MaxCreateMembers: defaultGroupMaxCreateMembers,
-			MaxListCount:     defaultMaxListCount,
+			MaxMember:           defaultGroupMaxMember,
+			MaxMemberPublic:     defaultGroupMaxMemberPublic,
+			MaxMemberMeeting:    defaultGroupMaxMemberMeeting,
+			MaxMemberAVChatRoom: defaultGroupMaxMemberAVChatRoom,
+			MaxCreateMembers:    defaultGroupMaxCreateMembers,
+			JoinRequestTTL:      defaultGroupJoinRequestTTL,
+			MaxListCount:        defaultMaxListCount,
 		},
 		Media: MediaConfig{
 			Endpoint:     "http://127.0.0.1:9000",
@@ -436,8 +448,20 @@ func (c *Config) Validate() error {
 	if c.Group.MaxMember <= 0 {
 		c.Group.MaxMember = defaultGroupMaxMember
 	}
+	if c.Group.MaxMemberPublic <= 0 {
+		c.Group.MaxMemberPublic = defaultGroupMaxMemberPublic
+	}
+	if c.Group.MaxMemberMeeting <= 0 {
+		c.Group.MaxMemberMeeting = defaultGroupMaxMemberMeeting
+	}
+	if c.Group.MaxMemberAVChatRoom <= 0 {
+		c.Group.MaxMemberAVChatRoom = defaultGroupMaxMemberAVChatRoom
+	}
 	if c.Group.MaxCreateMembers <= 0 {
 		c.Group.MaxCreateMembers = defaultGroupMaxCreateMembers
+	}
+	if c.Group.JoinRequestTTL <= 0 {
+		c.Group.JoinRequestTTL = defaultGroupJoinRequestTTL
 	}
 	if c.Group.IdemTTL <= 0 {
 		c.Group.IdemTTL = c.C2C.IdemTTL

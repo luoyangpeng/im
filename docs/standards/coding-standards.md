@@ -55,6 +55,7 @@ docs/                 # 架构文档与工程规范文档
   - `store.go`：MySQL / Redis 读写与键构造（不包含建表 DDL）。
   - `model.go` / `types.go`：领域实体与请求/响应 DTO（文件较小时可与 `service.go`/`store.go` 合并）。
   - `*_test.go`：对应单元测试。
+  - 当单文件过大需要拆分时，按**业务子能力**拆分（如 `join_request.go`、`mute.go`、`avchatroom.go`），不得按开发切片或迭代批次拆分。
 
 ---
 
@@ -100,6 +101,8 @@ import (
 ### 4.1 文件命名
 
 - 使用全小写字母，多词用下划线分隔（如 `usersig.go`、`usersig_test.go`、`rate_limit.go`）。
+- **按业务职责与领域能力命名**：文件名必须直观反映代码承载的功能语义（如 `join_request.go`、`mute.go`、`roam.go`），**严禁使用切片编号、迭代版本、需求/工单号或日期命名**（如 `s10.go`、`slice10.go`、`v2.go`、`phase2.go`、`20261202.go`）。
+- **避免重复包名**：同一领域包内直接以职责命名（如 `group` 包内使用 `join_request.go` 而非 `group_join_request.go`），仅在存在歧义时补充限定词。
 - 测试文件以 `_test.go` 结尾，与被测文件放在同一目录。
 
 ### 4.2 标识符命名

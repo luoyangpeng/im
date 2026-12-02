@@ -71,9 +71,13 @@ type GroupHandler interface {
 	Create(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	Dismiss(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	Invite(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Apply(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Approve(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	Quit(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	Kick(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	Mute(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	RoleSet(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Transfer(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	List(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	MemberList(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 	Send(ctx context.Context, sdkAppID, fromID string, body json.RawMessage) (any, int)
@@ -394,6 +398,14 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 			return s.group.Invite(ctx, sdkAppID, userID, body)
 		})
+	case "group.apply":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Apply(ctx, sdkAppID, userID, body)
+		})
+	case "group.approve":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Approve(ctx, sdkAppID, userID, body)
+		})
 	case "group.quit":
 		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 			return s.group.Quit(ctx, sdkAppID, userID, body)
@@ -405,6 +417,14 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 	case "group.mute":
 		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 			return s.group.Mute(ctx, sdkAppID, userID, body)
+		})
+	case "group.role.set":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.RoleSet(ctx, sdkAppID, userID, body)
+		})
+	case "group.transfer":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Transfer(ctx, sdkAppID, userID, body)
 		})
 	case "group.list":
 		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {

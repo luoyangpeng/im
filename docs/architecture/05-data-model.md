@@ -116,7 +116,16 @@
 }
 ```
 
-索引：`unique(sdk_app_id, group_id)`；`{sdk_app_id, owner_id}`；`msg_seq` 仅作为异步快照，高频分配由 Redis `seq:group:{app}:{group_id}` 承担（避免打爆单行写锁）。S6 仅实现 `Work`；`Public`/`Meeting`/`AVChatRoom` 见 S10。
+索引：`unique(sdk_app_id, group_id)`；`{sdk_app_id, owner_id}`；`msg_seq` 仅作为异步快照，高频分配由 Redis `seq:group:{app}:{group_id}` 承担（避免打爆单行写锁）。
+
+群类型默认策略（S10）：
+
+| type | apply_mode | invite_mode | 默认 max_member | 消息存储 |
+| --- | --- | --- | --- | --- |
+| `Work` | `free` | `member` | 200 | 强持久化 |
+| `Public` | `need_approve` | `member` | 200 | 强持久化 |
+| `Meeting` | `free` | `member` | 2000 | 强持久化（成员可漫游入群前历史） |
+| `AVChatRoom` | `free` | `admin_only`（业务上禁用 invite） | 100000（软上限） | 不落 `im_group_messages`，仅实时广播 |
 
 ### 3.5 group_members（物理表 `im_group_members`）
 
@@ -132,7 +141,26 @@
 }
 ```
 
-索引：`unique(sdk_app_id, group_id, user_id)`；`{sdk_app_id, user_id}` 用于「我的群」。
+索引：`unique(sdk_app_id, group_id, user_id)`；`{sdk_app_id, user_id}` 用于「我的群」。角色取值：`Owner` / `Admin` / `Member`。
+
+### 3.5.1 group_join_requests（物理表 `im_group_join_requests`，S10）
+
+```json
+{
+  "sdk_app_id": "10001",
+  "request_id": "gjr_...",
+  "group_id": "g_2001",
+  "from_id": "u_1002",
+  "message": "申请加入",
+  "status": "pending|accepted|rejected",
+  "handled_by": "u_1001",
+  "expire_at": "ISODate",
+  "created_at": "ISODate",
+  "handled_at": null
+}
+```
+
+索引：`unique(sdk_app_id, request_id)`；`{sdk_app_id, group_id, status, created_at}`；`{sdk_app_id, from_id, group_id, status}`。仅 Public 群的审批流写入本表；Meeting / AVChatRoom 的 `group.apply` 免审直入不落申请。
 
 ### 3.6 c2c_messages（物理表 `im_c2c_messages`）
 
@@ -189,7 +217,7 @@
 - `unique(sdk_app_id, msg_id)`
 - 普通索引 `idx_expire_at(expire_at)`（供定时小批量清理或按月分区淘汰）
 
-AVChatRoom 可写入短期表或不落库，仅走实时通道。
+AVChatRoom（S10）：消息**不写入**本表，仅分配 Redis `seq:group` 并向当前订阅成员实时广播；禁止 `group.roam` / `group.revoke`，且不联动会话未读。
 
 ### 3.8 conversations（物理表 `im_conversations`，云端会话镜像与已读游标）
 

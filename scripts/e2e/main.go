@@ -798,6 +798,98 @@ func main() {
 	}
 	fmt.Println("[ok] S6: work group create / send / non-member rejected / roam")
 
+	// S10: Public 审批入群
+	pubCreateID := uuid.NewString()
+	pubCreateBody, _ := json.Marshal(map[string]any{"type": "Public", "name": "e2e-public"})
+	send(a2, frame{Cmd: "group.create", ReqID: pubCreateID, Body: pubCreateBody})
+	pubCreateAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.create" && f.ReqID == pubCreateID })
+	if pubCreateAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("public create failed: %d", pubCreateAck.codeVal()))
+	}
+	var pubCreateResp struct {
+		GroupID string `json:"group_id"`
+		Type    string `json:"type"`
+	}
+	must(json.Unmarshal(pubCreateAck.Body, &pubCreateResp))
+	if pubCreateResp.Type != "Public" {
+		panic(fmt.Sprintf("expected Public type, got %s", pubCreateResp.Type))
+	}
+	pubApplyID := uuid.NewString()
+	pubApplyBody, _ := json.Marshal(map[string]any{"group_id": pubCreateResp.GroupID, "message": "join please"})
+	send(outsider, frame{Cmd: "group.apply", ReqID: pubApplyID, Body: pubApplyBody})
+	pubApplyAck := readUntil(outsider, func(f frame) bool { return f.Cmd == "group.apply" && f.ReqID == pubApplyID })
+	if pubApplyAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("public apply failed: %d", pubApplyAck.codeVal()))
+	}
+	var pubApplyResp struct {
+		RequestID string `json:"request_id"`
+		Status    string `json:"status"`
+	}
+	must(json.Unmarshal(pubApplyAck.Body, &pubApplyResp))
+	if pubApplyResp.RequestID == "" || pubApplyResp.Status != "pending" {
+		panic("public apply missing request_id/pending")
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.group.tips" })
+	pubApproveID := uuid.NewString()
+	pubApproveBody, _ := json.Marshal(map[string]any{"request_id": pubApplyResp.RequestID, "action": "accept"})
+	send(a2, frame{Cmd: "group.approve", ReqID: pubApproveID, Body: pubApproveBody})
+	pubApproveAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.approve" && f.ReqID == pubApproveID })
+	if pubApproveAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("public approve failed: %d", pubApproveAck.codeVal()))
+	}
+	pubSendID := uuid.NewString()
+	pubSendBody, _ := json.Marshal(map[string]any{
+		"group_id": pubCreateResp.GroupID, "type": 1,
+		"content": map[string]any{"text": "public-hi"}, "client_msg_id": "c_pub_" + uuid.NewString(),
+	})
+	send(outsider, frame{Cmd: "group.send", ReqID: pubSendID, Body: pubSendBody})
+	pubSendAck := readUntil(outsider, func(f frame) bool { return f.Cmd == "group.send" && f.ReqID == pubSendID })
+	if pubSendAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("public member send failed: %d", pubSendAck.codeVal()))
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.group.msg" })
+
+	// S10: AVChatRoom 实时广播 + 禁止漫游
+	avCreateID := uuid.NewString()
+	avCreateBody, _ := json.Marshal(map[string]any{"type": "AVChatRoom", "name": "e2e-live"})
+	send(a2, frame{Cmd: "group.create", ReqID: avCreateID, Body: avCreateBody})
+	avCreateAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.create" && f.ReqID == avCreateID })
+	if avCreateAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("av create failed: %d", avCreateAck.codeVal()))
+	}
+	var avCreateResp struct {
+		GroupID string `json:"group_id"`
+	}
+	must(json.Unmarshal(avCreateAck.Body, &avCreateResp))
+	avJoinID := uuid.NewString()
+	avJoinBody, _ := json.Marshal(map[string]any{"group_id": avCreateResp.GroupID})
+	send(b, frame{Cmd: "group.apply", ReqID: avJoinID, Body: avJoinBody})
+	avJoinAck := readUntil(b, func(f frame) bool { return f.Cmd == "group.apply" && f.ReqID == avJoinID })
+	if avJoinAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("av apply failed: %d", avJoinAck.codeVal()))
+	}
+	avSendID := uuid.NewString()
+	avSendBody, _ := json.Marshal(map[string]any{
+		"group_id": avCreateResp.GroupID, "type": 1,
+		"content": map[string]any{"text": "live-hi"}, "client_msg_id": "c_av_" + uuid.NewString(),
+	})
+	send(a2, frame{Cmd: "group.send", ReqID: avSendID, Body: avSendBody})
+	avSendAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.send" && f.ReqID == avSendID })
+	if avSendAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("av send failed: %d", avSendAck.codeVal()))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.group.msg" })
+	avRoamID := uuid.NewString()
+	avRoamBody, _ := json.Marshal(map[string]any{
+		"group_id": avCreateResp.GroupID, "last_seq": 0, "count": 20, "direction": "older",
+	})
+	send(b, frame{Cmd: "group.roam", ReqID: avRoamID, Body: avRoamBody})
+	avRoamAck := readUntil(b, func(f frame) bool { return f.Cmd == "group.roam" && f.ReqID == avRoamID })
+	if avRoamAck.codeVal() != errcode.GroupRoamNotAllowed {
+		panic(fmt.Sprintf("expected av roam forbidden(%d), got %d", errcode.GroupRoamNotAllowed, avRoamAck.codeVal()))
+	}
+	fmt.Println("[ok] S10: public approve / avchatroom live push / roam forbidden")
+
 	// S1: 主动登出
 	logoutReqID := uuid.NewString()
 	send(a2, frame{Cmd: "auth.logout", ReqID: logoutReqID})

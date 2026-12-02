@@ -66,8 +66,14 @@ conversation:
 group:
   # Work 群默认成员上限
   max_member: 200
+  # Public / Meeting / AVChatRoom 默认成员上限（AV 为软上限）
+  max_member_public: 200
+  max_member_meeting: 2000
+  max_member_avchatroom: 100000
   # 建群/邀请单次最多附带成员数
   max_create_members: 40
+  # Public 入群申请有效期
+  join_request_ttl: 168h
   # 群消息幂等 TTL / 漫游上限 / 撤回窗口未配置时回退到 c2c 同名项
   idem_ttl: 24h
   max_roam_count: 100

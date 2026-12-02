@@ -30,18 +30,22 @@ const (
 	C2CCallbackRejected = 2008 // 发前回调拒绝发送
 
 	// 群聊 2100–2199
-	GroupInvalidParam     = 2101 // 群请求参数缺失、格式错误或超限
-	GroupNotFound         = 2102 // 群不存在或已解散
-	GroupNotMember        = 2103 // 非群成员，无权操作
-	GroupPermissionDenied = 2104 // 权限不足（非群主执行踢人/禁言/解散等）
-	GroupAlreadyMember    = 2105 // 目标用户已是群成员
-	GroupMemberFull       = 2106 // 群成员已达上限
-	GroupMuted            = 2107 // 发送方当前被禁言
-	GroupMsgNotFound      = 2108 // 群消息不存在
-	GroupRevokeExpired    = 2109 // 撤回超过允许时限
-	GroupRevokeDenied     = 2110 // 非消息发送方，无权撤回
-	GroupSendFailed       = 2111 // 群消息持久化失败
-	GroupOwnerCannotQuit  = 2112 // 群主不可直接退群（S6 需先解散）
+	GroupInvalidParam        = 2101 // 群请求参数缺失、格式错误或超限
+	GroupNotFound            = 2102 // 群不存在或已解散
+	GroupNotMember           = 2103 // 非群成员，无权操作
+	GroupPermissionDenied    = 2104 // 权限不足（非群主执行踢人/禁言/解散等）
+	GroupAlreadyMember       = 2105 // 目标用户已是群成员
+	GroupMemberFull          = 2106 // 群成员已达上限
+	GroupMuted               = 2107 // 发送方当前被禁言
+	GroupMsgNotFound         = 2108 // 群消息不存在
+	GroupRevokeExpired       = 2109 // 撤回超过允许时限
+	GroupRevokeDenied        = 2110 // 非消息发送方，无权撤回
+	GroupSendFailed          = 2111 // 群消息持久化失败
+	GroupOwnerCannotQuit     = 2112 // 群主不可直接退群（需先解散或转让）
+	GroupJoinRequestNotFound = 2113 // 入群申请不存在或已处理
+	GroupJoinRequestDenied   = 2114 // 无权审批入群申请
+	GroupTypeNotSupported    = 2115 // 当前群类型不支持该操作
+	GroupRoamNotAllowed      = 2116 // 直播群禁止漫游历史
 
 	// 关系链 2200–2299
 	RelationInvalidParam   = 2201 // 资料或关系链请求参数非法
@@ -125,6 +129,14 @@ func Message(code int) string {
 		return "group send failed"
 	case GroupOwnerCannotQuit:
 		return "group owner cannot quit"
+	case GroupJoinRequestNotFound:
+		return "group join request not found"
+	case GroupJoinRequestDenied:
+		return "group join request denied"
+	case GroupTypeNotSupported:
+		return "group type does not support this operation"
+	case GroupRoamNotAllowed:
+		return "group roam not allowed"
 	case RelationInvalidParam:
 		return "invalid relation or profile param"
 	case FriendRequestNotFound:

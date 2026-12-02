@@ -1,4 +1,4 @@
-// Package group 实现 S6 Work 群：创建/邀请/退群/解散/踢人/禁言、群消息发送与漫游/撤回/已读、小群写扩散推送。
+// Package group 实现群聊：Work/Public/Meeting/AVChatRoom 多类型入退群、审批、角色、消息发送与漫游/撤回/已读、小群写扩散推送。
 package group
 
 import (
@@ -122,6 +122,14 @@ type DataStore interface {
 	ListMembers(ctx context.Context, sdkAppID, groupID, cursor string, limit int) ([]*Member, error)
 	ListUserGroups(ctx context.Context, sdkAppID, userID, cursor string, limit int) ([]*GroupListItem, error)
 	SetMuteUntil(ctx context.Context, sdkAppID, groupID, userID string, muteUntil int64) (int64, error)
+	SetMemberRole(ctx context.Context, sdkAppID, groupID, userID, role string) (int64, error)
+	TransferOwner(ctx context.Context, sdkAppID, groupID, oldOwnerID, newOwnerID string, now time.Time) error
+	ListAdminIDs(ctx context.Context, sdkAppID, groupID string) ([]string, error)
+	CreateJoinRequest(ctx context.Context, req *JoinRequest) error
+	GetJoinRequest(ctx context.Context, sdkAppID, requestID string) (*JoinRequest, error)
+	FindPendingJoinRequest(ctx context.Context, sdkAppID, groupID, fromID string) (*JoinRequest, error)
+	AcceptJoinRequest(ctx context.Context, sdkAppID, requestID, handlerID string, member *Member, now time.Time) (*JoinRequest, bool, error)
+	RejectJoinRequest(ctx context.Context, sdkAppID, requestID, handlerID string, now time.Time) (bool, error)
 	NextSeq(ctx context.Context, sdkAppID, groupID string) (int64, error)
 	InsertMessage(ctx context.Context, msg *Message) error
 	FindByClientMsgID(ctx context.Context, sdkAppID, groupID, fromID, clientMsgID string) (*Message, error)
@@ -132,7 +140,7 @@ type DataStore interface {
 	SetIdem(ctx context.Context, sdkAppID, groupID, fromID, clientMsgID string, res IdemResult, ttl time.Duration) error
 }
 
-// Service 编排 Work 群核心业务流程。
+// Service 编排多类型群核心业务流程。
 type Service struct {
 	cfg     *config.Config
 	store   DataStore
@@ -152,9 +160,10 @@ func (s *Service) SetConversationHook(hook ConversationHook) {
 	s.conv = hook
 }
 
-// Create 处理 group.create：创建 Work 群并可选附带初始成员。
+// Create 处理 group.create：按 type 创建群并可选附带初始成员。
 func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 	var req struct {
+		Type         string   `json:"type"`
 		Name         string   `json:"name"`
 		MemberIDs    []string `json:"member_ids"`
 		Notification string   `json:"notification"`
@@ -166,6 +175,15 @@ func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > maxGroupNameBytes {
+		s.metrics.GroupCreateFail.Add(1)
+		return nil, errcode.GroupInvalidParam
+	}
+	gType := strings.TrimSpace(req.Type)
+	if gType == "" {
+		gType = TypeWork
+	}
+	defaults, ok := groupTypeDefaults(gType, s.cfg)
+	if !ok {
 		s.metrics.GroupCreateFail.Add(1)
 		return nil, errcode.GroupInvalidParam
 	}
@@ -182,11 +200,15 @@ func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json
 		}
 		filtered = append(filtered, id)
 	}
+	if gType == TypeAVChatRoom && len(filtered) > 0 {
+		s.metrics.GroupCreateFail.Add(1)
+		return nil, errcode.GroupTypeNotSupported
+	}
 	if len(filtered) > s.cfg.Group.MaxCreateMembers {
 		s.metrics.GroupCreateFail.Add(1)
 		return nil, errcode.GroupInvalidParam
 	}
-	if 1+len(filtered) > s.cfg.Group.MaxMember {
+	if 1+len(filtered) > defaults.maxMember {
 		s.metrics.GroupCreateFail.Add(1)
 		return nil, errcode.GroupMemberFull
 	}
@@ -195,14 +217,14 @@ func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json
 	g := &Group{
 		SDKAppID:     sdkAppID,
 		GroupID:      "g_" + uuid.NewString(),
-		Type:         TypeWork,
+		Type:         gType,
 		Name:         name,
 		OwnerID:      userID,
 		Notification: strings.TrimSpace(req.Notification),
 		FaceURL:      strings.TrimSpace(req.FaceURL),
-		MaxMember:    s.cfg.Group.MaxMember,
-		ApplyMode:    "free",
-		InviteMode:   "member",
+		MaxMember:    defaults.maxMember,
+		ApplyMode:    defaults.applyMode,
+		InviteMode:   defaults.inviteMode,
 		MsgSeq:       0,
 		Status:       statusNormal,
 		CreatedAt:    now,
@@ -235,6 +257,7 @@ func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json
 		"tip_type":    "create",
 		"operator_id": userID,
 		"group_name":  g.Name,
+		"group_type":  g.Type,
 		"member_ids":  filtered,
 	}
 	s.emitTips(ctx, sdkAppID, g.GroupID, userID, tipsContent)
@@ -246,6 +269,7 @@ func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json
 	s.pushTipsToMembers(sdkAppID, allIDs, g.GroupID, "create", map[string]any{
 		"group_id":    g.GroupID,
 		"name":        g.Name,
+		"type":        g.Type,
 		"owner_id":    g.OwnerID,
 		"operator_id": userID,
 		"member_ids":  filtered,
@@ -262,7 +286,7 @@ func (s *Service) Create(ctx context.Context, sdkAppID, userID string, body json
 	}, errcode.OK
 }
 
-// Invite 处理 group.invite：Work 群免同意直接入群。
+// Invite 处理 group.invite：成员邀请直入（AVChatRoom 不支持）。
 func (s *Service) Invite(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 	var req struct {
 		GroupID   string   `json:"group_id"`
@@ -300,6 +324,14 @@ func (s *Service) Invite(ctx context.Context, sdkAppID, userID string, body json
 	if op == nil {
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, errcode.GroupNotMember
+	}
+	if g.Type == TypeAVChatRoom {
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.GroupTypeNotSupported
+	}
+	if g.InviteMode == InviteModeAdminOnly && !isOwnerOrAdmin(op.Role) {
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.GroupPermissionDenied
 	}
 
 	count, err := s.store.CountMembers(ctx, sdkAppID, req.GroupID)
@@ -481,7 +513,17 @@ func (s *Service) Kick(ctx context.Context, sdkAppID, userID string, body json.R
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, code
 	}
-	if g.OwnerID != userID {
+	if g.Type == TypeAVChatRoom {
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.GroupTypeNotSupported
+	}
+	op, err := s.store.GetMember(ctx, sdkAppID, req.GroupID, userID)
+	if err != nil {
+		s.log.Error("group.kick get operator failed", "sdk_app_id", sdkAppID, "group_id", req.GroupID, "err", err)
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.Internal
+	}
+	if op == nil || !isOwnerOrAdmin(op.Role) {
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, errcode.GroupPermissionDenied
 	}
@@ -496,6 +538,10 @@ func (s *Service) Kick(ctx context.Context, sdkAppID, userID string, body json.R
 		return nil, errcode.GroupNotMember
 	}
 	if targetMember.Role == RoleOwner {
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.GroupPermissionDenied
+	}
+	if op.Role == RoleAdmin && targetMember.Role == RoleAdmin {
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, errcode.GroupPermissionDenied
 	}
@@ -541,7 +587,17 @@ func (s *Service) Mute(ctx context.Context, sdkAppID, userID string, body json.R
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, code
 	}
-	if g.OwnerID != userID {
+	if g.Type == TypeAVChatRoom {
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.GroupTypeNotSupported
+	}
+	op, err := s.store.GetMember(ctx, sdkAppID, req.GroupID, userID)
+	if err != nil {
+		s.log.Error("group.mute get operator failed", "sdk_app_id", sdkAppID, "group_id", req.GroupID, "err", err)
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.Internal
+	}
+	if op == nil || !isOwnerOrAdmin(op.Role) {
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, errcode.GroupPermissionDenied
 	}
@@ -556,6 +612,10 @@ func (s *Service) Mute(ctx context.Context, sdkAppID, userID string, body json.R
 		return nil, errcode.GroupNotMember
 	}
 	if targetMember.Role == RoleOwner {
+		s.metrics.GroupMutateFail.Add(1)
+		return nil, errcode.GroupPermissionDenied
+	}
+	if op.Role == RoleAdmin && targetMember.Role == RoleAdmin {
 		s.metrics.GroupMutateFail.Add(1)
 		return nil, errcode.GroupPermissionDenied
 	}
@@ -726,7 +786,8 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		s.metrics.GroupSendFail.Add(1)
 		return nil, code
 	}
-	if _, code := s.requireActiveGroup(ctx, sdkAppID, req.GroupID); code != errcode.OK {
+	g, code := s.requireActiveGroup(ctx, sdkAppID, req.GroupID)
+	if code != errcode.OK {
 		s.metrics.GroupSendFail.Add(1)
 		return nil, code
 	}
@@ -752,6 +813,11 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 	} else if idem != nil {
 		s.metrics.GroupSendOK.Add(1)
 		return &SendResp{MsgID: idem.MsgID, MsgSeq: idem.MsgSeq, CreatedAt: idem.CreatedAt, Duplicate: true}, errcode.OK
+	}
+
+	// AVChatRoom：弱持久化，仅 Redis 幂等 + 实时广播，不落 MySQL、不联动会话。
+	if g.Type == TypeAVChatRoom {
+		return s.sendAVChatRoom(ctx, sdkAppID, fromID, req)
 	}
 
 	if exist, err := s.store.FindByClientMsgID(ctx, sdkAppID, req.GroupID, fromID, req.ClientMsgID); err != nil {
@@ -893,9 +959,14 @@ func (s *Service) Roam(ctx context.Context, sdkAppID, userID string, body json.R
 		s.metrics.GroupRoamFail.Add(1)
 		return nil, errcode.GroupInvalidParam
 	}
-	if _, code := s.requireActiveGroup(ctx, sdkAppID, req.GroupID); code != errcode.OK {
+	g, code := s.requireActiveGroup(ctx, sdkAppID, req.GroupID)
+	if code != errcode.OK {
 		s.metrics.GroupRoamFail.Add(1)
 		return nil, code
+	}
+	if g.Type == TypeAVChatRoom {
+		s.metrics.GroupRoamFail.Add(1)
+		return nil, errcode.GroupRoamNotAllowed
 	}
 	me, err := s.store.GetMember(ctx, sdkAppID, req.GroupID, userID)
 	if err != nil {
@@ -1046,7 +1117,8 @@ func (s *Service) Read(ctx context.Context, sdkAppID, userID string, body json.R
 	if err := json.Unmarshal(body, &req); err != nil || !validGroupID(req.GroupID) || req.ReadSeq <= 0 {
 		return nil, errcode.GroupInvalidParam
 	}
-	if _, code := s.requireActiveGroup(ctx, sdkAppID, req.GroupID); code != errcode.OK {
+	g, code := s.requireActiveGroup(ctx, sdkAppID, req.GroupID)
+	if code != errcode.OK {
 		return nil, code
 	}
 	me, err := s.store.GetMember(ctx, sdkAppID, req.GroupID, userID)
@@ -1057,7 +1129,7 @@ func (s *Service) Read(ctx context.Context, sdkAppID, userID string, body json.R
 	if me == nil {
 		return nil, errcode.GroupNotMember
 	}
-	if s.conv != nil {
+	if g.Type != TypeAVChatRoom && s.conv != nil {
 		if err := s.conv.OnGroupRead(ctx, GroupReadEvent{
 			SDKAppID: sdkAppID, UserID: userID, GroupID: req.GroupID, ReadSeq: req.ReadSeq,
 		}); err != nil {
@@ -1118,6 +1190,12 @@ func (s *Service) fanoutMsg(ctx context.Context, sdkAppID, fromID string, member
 }
 
 func (s *Service) emitTips(ctx context.Context, sdkAppID, groupID, fromID string, content map[string]any) {
+	g, err := s.store.GetGroup(ctx, sdkAppID, groupID)
+	if err != nil {
+		s.log.Warn("group tips get group failed", "sdk_app_id", sdkAppID, "group_id", groupID, "err", err)
+		return
+	}
+	persist := g == nil || g.Type != TypeAVChatRoom
 	seq, err := s.store.NextSeq(ctx, sdkAppID, groupID)
 	if err != nil {
 		s.log.Warn("group tips next seq failed", "sdk_app_id", sdkAppID, "group_id", groupID, "err", err)
@@ -1136,16 +1214,18 @@ func (s *Service) emitTips(ctx context.Context, sdkAppID, groupID, fromID string
 		Status:      statusNormal,
 		CreatedAt:   now,
 	}
-	if err := s.store.InsertMessage(ctx, msg); err != nil {
-		s.log.Warn("group tips insert failed", "sdk_app_id", sdkAppID, "group_id", groupID, "err", err)
-		return
+	if persist {
+		if err := s.store.InsertMessage(ctx, msg); err != nil {
+			s.log.Warn("group tips insert failed", "sdk_app_id", sdkAppID, "group_id", groupID, "err", err)
+			return
+		}
 	}
 	memberIDs, err := s.store.ListMemberIDs(ctx, sdkAppID, groupID)
 	if err != nil {
 		return
 	}
 	s.fanoutMsg(ctx, sdkAppID, fromID, memberIDs, msg)
-	if s.conv != nil {
+	if persist && s.conv != nil {
 		_ = s.conv.OnGroupSent(ctx, GroupSentEvent{
 			SDKAppID: sdkAppID, GroupID: groupID, FromID: fromID,
 			MsgID: msg.MsgID, MsgSeq: msg.MsgSeq, MsgType: msg.MsgType,

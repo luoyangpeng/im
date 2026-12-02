@@ -14,33 +14,56 @@ import (
 )
 
 const (
-	seqKeyFmt  = "seq:group:%s:%s"        // 群序列号：seq:group:{sdk_app_id}:{group_id}
-	idemKeyFmt = "idem:group:%s:%s:%s:%s" // 幂等：idem:group:{sdk_app_id}:{group_id}:{from_id}:{client_msg_id}
+	seqKeyFmt  = "seq:group:%s:%s"        // Ã§Â¾Â¤Ã¥ÂºÂÃ¥ÂÂÃ¥ÂÂ·Ã¯Â¼Âseq:group:{sdk_app_id}:{group_id}
+	idemKeyFmt = "idem:group:%s:%s:%s:%s" // Ã¥Â¹ÂÃ§Â­ÂÃ¯Â¼Âidem:group:{sdk_app_id}:{group_id}:{from_id}:{client_msg_id}
 
-	// RoamOlder 表示向更早消息方向拉取。
+	// RoamOlder Ã¨Â¡Â¨Ã§Â¤ÂºÃ¥ÂÂÃ¦ÂÂ´Ã¦ÂÂ©Ã¦Â¶ÂÃ¦ÂÂ¯Ã¦ÂÂ¹Ã¥ÂÂÃ¦ÂÂÃ¥ÂÂÃ£ÂÂ
 	RoamOlder = "older"
-	// RoamNewer 表示向更新消息方向拉取。
+	// RoamNewer Ã¨Â¡Â¨Ã§Â¤ÂºÃ¥ÂÂÃ¦ÂÂ´Ã¦ÂÂ°Ã¦Â¶ÂÃ¦ÂÂ¯Ã¦ÂÂ¹Ã¥ÂÂÃ¦ÂÂÃ¥ÂÂÃ£ÂÂ
 	RoamNewer = "newer"
 
 	statusNormal    = "normal"
 	statusRevoked   = "revoked"
 	statusDismissed = "dismissed"
 
-	// RoleOwner 表示群主角色。
+	// RoleOwner è¡¨ç¤ºç¾¤ä¸»è§è²ã
 	RoleOwner = "Owner"
-	// RoleAdmin 表示管理员角色（S6 预留，权限等同群主子集）。
+	// RoleAdmin è¡¨ç¤ºç®¡çåè§è²ã
 	RoleAdmin = "Admin"
-	// RoleMember 表示普通成员。
+	// RoleMember è¡¨ç¤ºæ®éæåã
 	RoleMember = "Member"
 
-	// TypeWork 表示好友工作群类型（S6 唯一实现）。
+	// TypeWork è¡¨ç¤ºå¥½åå·¥ä½ç¾¤ã
 	TypeWork = "Work"
+	// TypePublic è¡¨ç¤ºéçäººç¤¾äº¤ç¾¤ï¼å¥ç¾¤éå®¡æ¹ï¼ã
+	TypePublic = "Public"
+	// TypeMeeting è¡¨ç¤ºä¼è®®ç¾¤ï¼èªç±è¿åºï¼å¯çå¥ç¾¤ååå²ï¼ã
+	TypeMeeting = "Meeting"
+	// TypeAVChatRoom è¡¨ç¤ºç´æ­ç¾¤ï¼å¼±æä¹åï¼ä»å®æ¶å¹¿æ­ï¼ã
+	TypeAVChatRoom = "AVChatRoom"
+
+	// ApplyModeFree è¡¨ç¤ºåå®¡æ¹å¥ç¾¤ã
+	ApplyModeFree = "free"
+	// ApplyModeNeedApprove è¡¨ç¤ºéç¾¤ä¸»/ç®¡çåå®¡æ¹ã
+	ApplyModeNeedApprove = "need_approve"
+
+	// InviteModeMember è¡¨ç¤ºä»»ææåå¯éè¯·ã
+	InviteModeMember = "member"
+	// InviteModeAdminOnly è¡¨ç¤ºä»ç¾¤ä¸»/ç®¡çåå¯éè¯·ã
+	InviteModeAdminOnly = "admin_only"
+
+	// JoinPending è¡¨ç¤ºå¥ç¾¤ç³è¯·å¾å¤çã
+	JoinPending = "pending"
+	// JoinAccepted è¡¨ç¤ºå¥ç¾¤ç³è¯·å·²åæã
+	JoinAccepted = "accepted"
+	// JoinRejected è¡¨ç¤ºå¥ç¾¤ç³è¯·å·²æç»ã
+	JoinRejected = "rejected"
 
 	mysqlErrDuplicateEntry uint16 = 1062
 )
 
 var (
-	// ErrDuplicateKey 表示 MySQL 唯一索引冲突（错误码 1062）。
+	// ErrDuplicateKey Ã¨Â¡Â¨Ã§Â¤Âº MySQL Ã¥ÂÂ¯Ã¤Â¸ÂÃ§Â´Â¢Ã¥Â¼ÂÃ¥ÂÂ²Ã§ÂªÂÃ¯Â¼ÂÃ©ÂÂÃ¨Â¯Â¯Ã§Â Â 1062Ã¯Â¼ÂÃ£ÂÂ
 	ErrDuplicateKey = errors.New("duplicate key")
 
 	incrIfExistsScript = redis.NewScript(`
@@ -56,7 +79,7 @@ return redis.call("INCR", KEYS[1])
 `)
 )
 
-// Group 表示 im_groups 表中的群实体。
+// Group Ã¨Â¡Â¨Ã§Â¤Âº im_groups Ã¨Â¡Â¨Ã¤Â¸Â­Ã§ÂÂÃ§Â¾Â¤Ã¥Â®ÂÃ¤Â½ÂÃ£ÂÂ
 type Group struct {
 	SDKAppID     string         `json:"sdk_app_id"`
 	GroupID      string         `json:"group_id"`
@@ -76,7 +99,7 @@ type Group struct {
 	DismissedAt  *time.Time     `json:"dismissed_at,omitempty"`
 }
 
-// Member 表示 im_group_members 表中的成员实体。
+// Member Ã¨Â¡Â¨Ã§Â¤Âº im_group_members Ã¨Â¡Â¨Ã¤Â¸Â­Ã§ÂÂÃ¦ÂÂÃ¥ÂÂÃ¥Â®ÂÃ¤Â½ÂÃ£ÂÂ
 type Member struct {
 	SDKAppID        string    `json:"sdk_app_id"`
 	GroupID         string    `json:"group_id"`
@@ -87,7 +110,7 @@ type Member struct {
 	JoinTime        time.Time `json:"join_time"`
 }
 
-// Message 表示 im_group_messages 表中的群消息实体。
+// Message Ã¨Â¡Â¨Ã§Â¤Âº im_group_messages Ã¨Â¡Â¨Ã¤Â¸Â­Ã§ÂÂÃ§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯Ã¥Â®ÂÃ¤Â½ÂÃ£ÂÂ
 type Message struct {
 	SDKAppID    string         `json:"sdk_app_id"`
 	GroupID     string         `json:"group_id"`
@@ -102,32 +125,46 @@ type Message struct {
 	RevokedAt   *time.Time     `json:"revoked_at,omitempty"`
 }
 
-// IdemResult 表示缓存在 Redis 中的群消息幂等命中结果。
+// IdemResult Ã¨Â¡Â¨Ã§Â¤ÂºÃ§Â¼ÂÃ¥Â­ÂÃ¥ÂÂ¨ Redis Ã¤Â¸Â­Ã§ÂÂÃ§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯Ã¥Â¹ÂÃ§Â­ÂÃ¥ÂÂ½Ã¤Â¸Â­Ã§Â»ÂÃ¦ÂÂÃ£ÂÂ
 type IdemResult struct {
 	MsgID     string    `json:"msg_id"`
 	MsgSeq    int64     `json:"msg_seq"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// GroupListItem 表示「我的群」列表单项（含成员角色）。
+// GroupListItem Ã¨Â¡Â¨Ã§Â¤ÂºÃ£ÂÂÃ¦ÂÂÃ§ÂÂÃ§Â¾Â¤Ã£ÂÂÃ¥ÂÂÃ¨Â¡Â¨Ã¥ÂÂÃ©Â¡Â¹Ã¯Â¼ÂÃ¥ÂÂ«Ã¦ÂÂÃ¥ÂÂÃ¨Â§ÂÃ¨ÂÂ²Ã¯Â¼ÂÃ£ÂÂ
 type GroupListItem struct {
 	Group
 	Role        string `json:"role"`
 	MemberCount int    `json:"member_count"`
 }
 
-// Store 封装 Work 群资料、成员与消息在 MySQL / Redis 中的持久化操作（S6）。
+// JoinRequest 表示 im_group_join_requests 表中的入群申请实体。
+type JoinRequest struct {
+	SDKAppID  string     `json:"sdk_app_id"`
+	RequestID string     `json:"request_id"`
+	GroupID   string     `json:"group_id"`
+	FromID    string     `json:"from_id"`
+	Message   string     `json:"message"`
+	Status    string     `json:"status"`
+	HandledBy string     `json:"handled_by,omitempty"`
+	ExpireAt  time.Time  `json:"expire_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	HandledAt *time.Time `json:"handled_at,omitempty"`
+}
+
+// Store 封装群资料、成员与消息在 MySQL / Redis 中的持久化操作。
 type Store struct {
 	db  *sql.DB
 	rdb *redis.Client
 }
 
-// NewStore 创建群存储实例。
+// NewStore Ã¥ÂÂÃ¥Â»ÂºÃ§Â¾Â¤Ã¥Â­ÂÃ¥ÂÂ¨Ã¥Â®ÂÃ¤Â¾ÂÃ£ÂÂ
 func NewStore(db *sql.DB, rdb *redis.Client) *Store {
 	return &Store{db: db, rdb: rdb}
 }
 
-// CreateGroup 在事务中创建群并写入初始成员（含群主）。
+// CreateGroup Ã¥ÂÂ¨Ã¤ÂºÂÃ¥ÂÂ¡Ã¤Â¸Â­Ã¥ÂÂÃ¥Â»ÂºÃ§Â¾Â¤Ã¥Â¹Â¶Ã¥ÂÂÃ¥ÂÂ¥Ã¥ÂÂÃ¥Â§ÂÃ¦ÂÂÃ¥ÂÂÃ¯Â¼ÂÃ¥ÂÂ«Ã§Â¾Â¤Ã¤Â¸Â»Ã¯Â¼ÂÃ£ÂÂ
 func (s *Store) CreateGroup(ctx context.Context, g *Group, members []*Member) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -183,7 +220,7 @@ INSERT INTO im_group_members (
 	return nil
 }
 
-// GetGroup 按 (sdk_app_id, group_id) 查询群；未命中返回 (nil, nil)。
+// GetGroup Ã¦ÂÂ (sdk_app_id, group_id) Ã¦ÂÂ¥Ã¨Â¯Â¢Ã§Â¾Â¤Ã¯Â¼ÂÃ¦ÂÂªÃ¥ÂÂ½Ã¤Â¸Â­Ã¨Â¿ÂÃ¥ÂÂ (nil, nil)Ã£ÂÂ
 func (s *Store) GetGroup(ctx context.Context, sdkAppID, groupID string) (*Group, error) {
 	var (
 		g         Group
@@ -221,7 +258,7 @@ LIMIT 1`, sdkAppID, groupID,
 	return &g, nil
 }
 
-// DismissGroup 将群标记为已解散并清空成员（事务）。
+// DismissGroup Ã¥Â°ÂÃ§Â¾Â¤Ã¦Â ÂÃ¨Â®Â°Ã¤Â¸ÂºÃ¥Â·Â²Ã¨Â§Â£Ã¦ÂÂ£Ã¥Â¹Â¶Ã¦Â¸ÂÃ§Â©ÂºÃ¦ÂÂÃ¥ÂÂÃ¯Â¼ÂÃ¤ÂºÂÃ¥ÂÂ¡Ã¯Â¼ÂÃ£ÂÂ
 func (s *Store) DismissGroup(ctx context.Context, sdkAppID, groupID string, now time.Time) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -257,7 +294,7 @@ DELETE FROM im_group_members WHERE sdk_app_id = ? AND group_id = ?`,
 	return n, nil
 }
 
-// AddMembers 批量加入成员；遇唯一键冲突返回 ErrDuplicateKey。
+// AddMembers Ã¦ÂÂ¹Ã©ÂÂÃ¥ÂÂ Ã¥ÂÂ¥Ã¦ÂÂÃ¥ÂÂÃ¯Â¼ÂÃ©ÂÂÃ¥ÂÂ¯Ã¤Â¸ÂÃ©ÂÂ®Ã¥ÂÂ²Ã§ÂªÂÃ¨Â¿ÂÃ¥ÂÂ ErrDuplicateKeyÃ£ÂÂ
 func (s *Store) AddMembers(ctx context.Context, members []*Member) error {
 	if len(members) == 0 {
 		return nil
@@ -278,7 +315,7 @@ func (s *Store) AddMembers(ctx context.Context, members []*Member) error {
 	return nil
 }
 
-// RemoveMember 移除单个成员，返回受影响行数。
+// RemoveMember Ã§Â§Â»Ã©ÂÂ¤Ã¥ÂÂÃ¤Â¸ÂªÃ¦ÂÂÃ¥ÂÂÃ¯Â¼ÂÃ¨Â¿ÂÃ¥ÂÂÃ¥ÂÂÃ¥Â½Â±Ã¥ÂÂÃ¨Â¡ÂÃ¦ÂÂ°Ã£ÂÂ
 func (s *Store) RemoveMember(ctx context.Context, sdkAppID, groupID, userID string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 DELETE FROM im_group_members
@@ -295,7 +332,7 @@ WHERE sdk_app_id = ? AND group_id = ? AND user_id = ?`,
 	return n, nil
 }
 
-// GetMember 查询单个成员；未命中返回 (nil, nil)。
+// GetMember Ã¦ÂÂ¥Ã¨Â¯Â¢Ã¥ÂÂÃ¤Â¸ÂªÃ¦ÂÂÃ¥ÂÂÃ¯Â¼ÂÃ¦ÂÂªÃ¥ÂÂ½Ã¤Â¸Â­Ã¨Â¿ÂÃ¥ÂÂ (nil, nil)Ã£ÂÂ
 func (s *Store) GetMember(ctx context.Context, sdkAppID, groupID, userID string) (*Member, error) {
 	var (
 		m        Member
@@ -317,7 +354,7 @@ LIMIT 1`, sdkAppID, groupID, userID,
 	return &m, nil
 }
 
-// CountMembers 统计群当前成员数。
+// CountMembers Ã§Â»ÂÃ¨Â®Â¡Ã§Â¾Â¤Ã¥Â½ÂÃ¥ÂÂÃ¦ÂÂÃ¥ÂÂÃ¦ÂÂ°Ã£ÂÂ
 func (s *Store) CountMembers(ctx context.Context, sdkAppID, groupID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `
@@ -330,13 +367,13 @@ WHERE sdk_app_id = ? AND group_id = ?`, sdkAppID, groupID,
 	return n, nil
 }
 
-// ListMemberIDs 返回群全部成员 user_id（小群写扩散用；上限由调用方保证群规模）。
+// ListMemberIDs Ã¨Â¿ÂÃ¥ÂÂÃ§Â¾Â¤Ã¥ÂÂ¨Ã©ÂÂ¨Ã¦ÂÂÃ¥ÂÂ user_idÃ¯Â¼ÂÃ¥Â°ÂÃ§Â¾Â¤Ã¥ÂÂÃ¦ÂÂ©Ã¦ÂÂ£Ã§ÂÂ¨Ã¯Â¼ÂÃ¤Â¸ÂÃ©ÂÂÃ§ÂÂ±Ã¨Â°ÂÃ§ÂÂ¨Ã¦ÂÂ¹Ã¤Â¿ÂÃ¨Â¯ÂÃ§Â¾Â¤Ã¨Â§ÂÃ¦Â¨Â¡Ã¯Â¼ÂÃ£ÂÂ
 func (s *Store) ListMemberIDs(ctx context.Context, sdkAppID, groupID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT user_id FROM im_group_members
 WHERE sdk_app_id = ? AND group_id = ?
 ORDER BY join_time ASC, user_id ASC
-LIMIT 5000`, sdkAppID, groupID,
+LIMIT 100000`, sdkAppID, groupID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list member ids: %w", err)
@@ -356,7 +393,7 @@ LIMIT 5000`, sdkAppID, groupID,
 	return out, nil
 }
 
-// ListMembers 分页拉取成员列表；cursor 为上一页末位 user_id（空表示从头）。
+// ListMembers Ã¥ÂÂÃ©Â¡ÂµÃ¦ÂÂÃ¥ÂÂÃ¦ÂÂÃ¥ÂÂÃ¥ÂÂÃ¨Â¡Â¨Ã¯Â¼Âcursor Ã¤Â¸ÂºÃ¤Â¸ÂÃ¤Â¸ÂÃ©Â¡ÂµÃ¦ÂÂ«Ã¤Â½Â user_idÃ¯Â¼ÂÃ§Â©ÂºÃ¨Â¡Â¨Ã§Â¤ÂºÃ¤Â»ÂÃ¥Â¤Â´Ã¯Â¼ÂÃ£ÂÂ
 func (s *Store) ListMembers(ctx context.Context, sdkAppID, groupID, cursor string, limit int) ([]*Member, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("list members: invalid limit %d", limit)
@@ -393,7 +430,7 @@ LIMIT ?`, sdkAppID, groupID, sdkAppID, groupID, cursor, fetchLimit)
 	return scanMembers(rows, fetchLimit)
 }
 
-// ListUserGroups 分页拉取用户已加入且未解散的群。
+// ListUserGroups Ã¥ÂÂÃ©Â¡ÂµÃ¦ÂÂÃ¥ÂÂÃ§ÂÂ¨Ã¦ÂÂ·Ã¥Â·Â²Ã¥ÂÂ Ã¥ÂÂ¥Ã¤Â¸ÂÃ¦ÂÂªÃ¨Â§Â£Ã¦ÂÂ£Ã§ÂÂÃ§Â¾Â¤Ã£ÂÂ
 func (s *Store) ListUserGroups(ctx context.Context, sdkAppID, userID, cursor string, limit int) ([]*GroupListItem, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("list user groups: invalid limit %d", limit)
@@ -470,7 +507,7 @@ LIMIT ?`, sdkAppID, userID, statusNormal, sdkAppID, userID, cursor, fetchLimit)
 	return out, nil
 }
 
-// SetMuteUntil 更新成员禁言截止时间。
+// SetMuteUntil Ã¦ÂÂ´Ã¦ÂÂ°Ã¦ÂÂÃ¥ÂÂÃ§Â¦ÂÃ¨Â¨ÂÃ¦ÂÂªÃ¦Â­Â¢Ã¦ÂÂ¶Ã©ÂÂ´Ã£ÂÂ
 func (s *Store) SetMuteUntil(ctx context.Context, sdkAppID, groupID, userID string, muteUntil int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE im_group_members
@@ -488,7 +525,7 @@ WHERE sdk_app_id = ? AND group_id = ? AND user_id = ?`,
 	return n, nil
 }
 
-// NextSeq 为群分配严格单调递增的 msg_seq。
+// NextSeq Ã¤Â¸ÂºÃ§Â¾Â¤Ã¥ÂÂÃ©ÂÂÃ¤Â¸Â¥Ã¦Â Â¼Ã¥ÂÂÃ¨Â°ÂÃ©ÂÂÃ¥Â¢ÂÃ§ÂÂ msg_seqÃ£ÂÂ
 func (s *Store) NextSeq(ctx context.Context, sdkAppID, groupID string) (int64, error) {
 	key := fmt.Sprintf(seqKeyFmt, sdkAppID, groupID)
 	seq, err := incrIfExistsScript.Run(ctx, s.rdb, []string{key}).Int64()
@@ -521,7 +558,7 @@ func (s *Store) maxSeqFromMySQL(ctx context.Context, sdkAppID, groupID string) (
 	return maxSeq, nil
 }
 
-// InsertMessage 写入群消息；唯一键冲突返回 ErrDuplicateKey。
+// InsertMessage Ã¥ÂÂÃ¥ÂÂ¥Ã§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯Ã¯Â¼ÂÃ¥ÂÂ¯Ã¤Â¸ÂÃ©ÂÂ®Ã¥ÂÂ²Ã§ÂªÂÃ¨Â¿ÂÃ¥ÂÂ ErrDuplicateKeyÃ£ÂÂ
 func (s *Store) InsertMessage(ctx context.Context, msg *Message) error {
 	contentJSON, err := json.Marshal(msg.Content)
 	if err != nil {
@@ -545,7 +582,7 @@ INSERT INTO im_group_messages (
 	return nil
 }
 
-// FindByClientMsgID 按幂等键回查群消息；未命中返回 (nil, nil)。
+// FindByClientMsgID Ã¦ÂÂÃ¥Â¹ÂÃ§Â­ÂÃ©ÂÂ®Ã¥ÂÂÃ¦ÂÂ¥Ã§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯Ã¯Â¼ÂÃ¦ÂÂªÃ¥ÂÂ½Ã¤Â¸Â­Ã¨Â¿ÂÃ¥ÂÂ (nil, nil)Ã£ÂÂ
 func (s *Store) FindByClientMsgID(ctx context.Context, sdkAppID, groupID, fromID, clientMsgID string) (*Message, error) {
 	return s.scanOneMessage(ctx, `
 SELECT sdk_app_id, group_id, msg_id, client_msg_id, from_id,
@@ -555,7 +592,7 @@ WHERE sdk_app_id = ? AND group_id = ? AND from_id = ? AND client_msg_id = ?
 LIMIT 1`, sdkAppID, groupID, fromID, clientMsgID)
 }
 
-// FindByMsgID 按 msg_id 精确定位群消息；未命中返回 (nil, nil)。
+// FindByMsgID Ã¦ÂÂ msg_id Ã§Â²Â¾Ã§Â¡Â®Ã¥Â®ÂÃ¤Â½ÂÃ§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯Ã¯Â¼ÂÃ¦ÂÂªÃ¥ÂÂ½Ã¤Â¸Â­Ã¨Â¿ÂÃ¥ÂÂ (nil, nil)Ã£ÂÂ
 func (s *Store) FindByMsgID(ctx context.Context, sdkAppID, msgID string) (*Message, error) {
 	return s.scanOneMessage(ctx, `
 SELECT sdk_app_id, group_id, msg_id, client_msg_id, from_id,
@@ -593,7 +630,7 @@ func (s *Store) scanOneMessage(ctx context.Context, query string, args ...any) (
 	return &msg, nil
 }
 
-// ListByGroupSeq 按群游标分页拉取消息；实际 LIMIT=limit+1 供 has_more 判断。
+// ListByGroupSeq Ã¦ÂÂÃ§Â¾Â¤Ã¦Â¸Â¸Ã¦Â ÂÃ¥ÂÂÃ©Â¡ÂµÃ¦ÂÂÃ¥ÂÂÃ¦Â¶ÂÃ¦ÂÂ¯Ã¯Â¼ÂÃ¥Â®ÂÃ©ÂÂ LIMIT=limit+1 Ã¤Â¾Â has_more Ã¥ÂÂ¤Ã¦ÂÂ­Ã£ÂÂ
 func (s *Store) ListByGroupSeq(ctx context.Context, sdkAppID, groupID string, lastSeq int64, limit int, direction string) ([]*Message, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("list by group seq: invalid limit %d", limit)
@@ -661,7 +698,7 @@ LIMIT ?`, sdkAppID, groupID, upper, fetchLimit)
 	return out, nil
 }
 
-// MarkRevoked 将群消息标记为撤回；仅 status=normal 时成功。
+// MarkRevoked Ã¥Â°ÂÃ§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯Ã¦Â ÂÃ¨Â®Â°Ã¤Â¸ÂºÃ¦ÂÂ¤Ã¥ÂÂÃ¯Â¼ÂÃ¤Â»Â status=normal Ã¦ÂÂ¶Ã¦ÂÂÃ¥ÂÂÃ£ÂÂ
 func (s *Store) MarkRevoked(ctx context.Context, sdkAppID, msgID string, revokedAt time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE im_group_messages
@@ -683,7 +720,7 @@ func idemKey(sdkAppID, groupID, fromID, clientMsgID string) string {
 	return fmt.Sprintf(idemKeyFmt, sdkAppID, groupID, fromID, clientMsgID)
 }
 
-// GetIdem 查询群消息 Redis 幂等缓存。
+// GetIdem Ã¦ÂÂ¥Ã¨Â¯Â¢Ã§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯ Redis Ã¥Â¹ÂÃ§Â­ÂÃ§Â¼ÂÃ¥Â­ÂÃ£ÂÂ
 func (s *Store) GetIdem(ctx context.Context, sdkAppID, groupID, fromID, clientMsgID string) (*IdemResult, error) {
 	val, err := s.rdb.Get(ctx, idemKey(sdkAppID, groupID, fromID, clientMsgID)).Result()
 	if errors.Is(err, redis.Nil) {
@@ -699,7 +736,7 @@ func (s *Store) GetIdem(ctx context.Context, sdkAppID, groupID, fromID, clientMs
 	return &res, nil
 }
 
-// SetIdem 写入群消息 Redis 幂等缓存。
+// SetIdem Ã¥ÂÂÃ¥ÂÂ¥Ã§Â¾Â¤Ã¦Â¶ÂÃ¦ÂÂ¯ Redis Ã¥Â¹ÂÃ§Â­ÂÃ§Â¼ÂÃ¥Â­ÂÃ£ÂÂ
 func (s *Store) SetIdem(ctx context.Context, sdkAppID, groupID, fromID, clientMsgID string, res IdemResult, ttl time.Duration) error {
 	data, err := json.Marshal(res)
 	if err != nil {
@@ -752,7 +789,249 @@ func unmarshalJSONMap(raw []byte, dst *map[string]any) error {
 	return nil
 }
 
-// NormalizeUserIDs 去重、去空并校验 ID 不含冒号，保持首次出现顺序。
+// SetMemberRole 更新成员角色。
+func (s *Store) SetMemberRole(ctx context.Context, sdkAppID, groupID, userID, role string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+UPDATE im_group_members
+SET role = ?
+WHERE sdk_app_id = ? AND group_id = ? AND user_id = ?`,
+		role, sdkAppID, groupID, userID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("set member role: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("set member role rows: %w", err)
+	}
+	return n, nil
+}
+
+// TransferOwner 在短事务中转让群主：更新 groups.owner_id，并将原主降为 Member、新主升为 Owner。
+func (s *Store) TransferOwner(ctx context.Context, sdkAppID, groupID, oldOwnerID, newOwnerID string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transfer owner: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
+UPDATE im_groups
+SET owner_id = ?, updated_at = ?
+WHERE sdk_app_id = ? AND group_id = ? AND owner_id = ? AND status = ?`,
+		newOwnerID, now.UTC(), sdkAppID, groupID, oldOwnerID, statusNormal,
+	)
+	if err != nil {
+		return fmt.Errorf("update group owner: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update group owner rows: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("transfer owner: group owner mismatch or dismissed")
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE im_group_members SET role = ?
+WHERE sdk_app_id = ? AND group_id = ? AND user_id = ?`,
+		RoleMember, sdkAppID, groupID, oldOwnerID,
+	); err != nil {
+		return fmt.Errorf("demote old owner: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE im_group_members SET role = ?
+WHERE sdk_app_id = ? AND group_id = ? AND user_id = ?`,
+		RoleOwner, sdkAppID, groupID, newOwnerID,
+	); err != nil {
+		return fmt.Errorf("promote new owner: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transfer owner: %w", err)
+	}
+	return nil
+}
+
+// ListAdminIDs 返回群主与管理员的 user_id 列表。
+func (s *Store) ListAdminIDs(ctx context.Context, sdkAppID, groupID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT user_id FROM im_group_members
+WHERE sdk_app_id = ? AND group_id = ? AND role IN (?, ?)
+ORDER BY role ASC, user_id ASC
+LIMIT 1000`, sdkAppID, groupID, RoleOwner, RoleAdmin,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list admin ids: %w", err)
+	}
+	defer rows.Close()
+	out := make([]string, 0, 8)
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			return nil, fmt.Errorf("scan admin id: %w", err)
+		}
+		out = append(out, uid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate admin ids: %w", err)
+	}
+	return out, nil
+}
+
+// CreateJoinRequest 插入一条入群申请。
+func (s *Store) CreateJoinRequest(ctx context.Context, req *JoinRequest) error {
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO im_group_join_requests (
+	sdk_app_id, request_id, group_id, from_id, message, status, handled_by, expire_at, created_at, handled_at
+) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, NULL)`,
+		req.SDKAppID, req.RequestID, req.GroupID, req.FromID, req.Message, req.Status,
+		req.ExpireAt.UTC(), req.CreatedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("create join request: %w", err)
+	}
+	return nil
+}
+
+// GetJoinRequest 按 request_id 查询入群申请；未命中返回 (nil, nil)。
+func (s *Store) GetJoinRequest(ctx context.Context, sdkAppID, requestID string) (*JoinRequest, error) {
+	var (
+		r         JoinRequest
+		handledAt sql.NullTime
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT sdk_app_id, request_id, group_id, from_id, message, status, handled_by, expire_at, created_at, handled_at
+FROM im_group_join_requests
+WHERE sdk_app_id = ? AND request_id = ?
+LIMIT 1`, sdkAppID, requestID,
+	).Scan(
+		&r.SDKAppID, &r.RequestID, &r.GroupID, &r.FromID, &r.Message, &r.Status, &r.HandledBy,
+		&r.ExpireAt, &r.CreatedAt, &handledAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get join request: %w", err)
+	}
+	r.ExpireAt = r.ExpireAt.UTC()
+	r.CreatedAt = r.CreatedAt.UTC()
+	if handledAt.Valid {
+		t := handledAt.Time.UTC()
+		r.HandledAt = &t
+	}
+	return &r, nil
+}
+
+// FindPendingJoinRequest 查询同一申请人在同一群上的待处理申请。
+func (s *Store) FindPendingJoinRequest(ctx context.Context, sdkAppID, groupID, fromID string) (*JoinRequest, error) {
+	var (
+		r         JoinRequest
+		handledAt sql.NullTime
+	)
+	err := s.db.QueryRowContext(ctx, `
+SELECT sdk_app_id, request_id, group_id, from_id, message, status, handled_by, expire_at, created_at, handled_at
+FROM im_group_join_requests
+WHERE sdk_app_id = ? AND group_id = ? AND from_id = ? AND status = ?
+ORDER BY created_at DESC, id DESC
+LIMIT 1`, sdkAppID, groupID, fromID, JoinPending,
+	).Scan(
+		&r.SDKAppID, &r.RequestID, &r.GroupID, &r.FromID, &r.Message, &r.Status, &r.HandledBy,
+		&r.ExpireAt, &r.CreatedAt, &handledAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find pending join request: %w", err)
+	}
+	r.ExpireAt = r.ExpireAt.UTC()
+	r.CreatedAt = r.CreatedAt.UTC()
+	if handledAt.Valid {
+		t := handledAt.Time.UTC()
+		r.HandledAt = &t
+	}
+	return &r, nil
+}
+
+// AcceptJoinRequest 在短事务中将待处理申请置为 accepted，并写入新成员。
+func (s *Store) AcceptJoinRequest(ctx context.Context, sdkAppID, requestID, handlerID string, member *Member, now time.Time) (*JoinRequest, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("begin accept join: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		r         JoinRequest
+		handledAt sql.NullTime
+	)
+	err = tx.QueryRowContext(ctx, `
+SELECT sdk_app_id, request_id, group_id, from_id, message, status, handled_by, expire_at, created_at, handled_at
+FROM im_group_join_requests
+WHERE sdk_app_id = ? AND request_id = ?
+LIMIT 1 FOR UPDATE`, sdkAppID, requestID,
+	).Scan(
+		&r.SDKAppID, &r.RequestID, &r.GroupID, &r.FromID, &r.Message, &r.Status, &r.HandledBy,
+		&r.ExpireAt, &r.CreatedAt, &handledAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("lock join request: %w", err)
+	}
+	if r.Status != JoinPending {
+		return &r, false, nil
+	}
+
+	utcNow := now.UTC().Truncate(time.Microsecond)
+	res, err := tx.ExecContext(ctx, `
+UPDATE im_group_join_requests
+SET status = ?, handled_by = ?, handled_at = ?
+WHERE sdk_app_id = ? AND request_id = ? AND status = ?`,
+		JoinAccepted, handlerID, utcNow, sdkAppID, requestID, JoinPending,
+	)
+	if err != nil {
+		return nil, false, fmt.Errorf("update join request accepted: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, false, fmt.Errorf("update join request rows: %w", err)
+	}
+	if n == 0 {
+		return &r, false, nil
+	}
+	if err := insertMemberTx(ctx, tx, member); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit accept join: %w", err)
+	}
+	r.Status = JoinAccepted
+	r.HandledBy = handlerID
+	r.HandledAt = &utcNow
+	return &r, true, nil
+}
+
+// RejectJoinRequest 将待处理入群申请标记为 rejected。
+func (s *Store) RejectJoinRequest(ctx context.Context, sdkAppID, requestID, handlerID string, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+UPDATE im_group_join_requests
+SET status = ?, handled_by = ?, handled_at = ?
+WHERE sdk_app_id = ? AND request_id = ? AND status = ?`,
+		JoinRejected, handlerID, now.UTC().Truncate(time.Microsecond), sdkAppID, requestID, JoinPending,
+	)
+	if err != nil {
+		return false, fmt.Errorf("reject join request: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("reject join request rows: %w", err)
+	}
+	return n > 0, nil
+}
+
+// NormalizeUserIDs Ã¥ÂÂ»Ã©ÂÂÃ£ÂÂÃ¥ÂÂ»Ã§Â©ÂºÃ¥Â¹Â¶Ã¦Â Â¡Ã©ÂªÂ ID Ã¤Â¸ÂÃ¥ÂÂ«Ã¥ÂÂÃ¥ÂÂ·Ã¯Â¼ÂÃ¤Â¿ÂÃ¦ÂÂÃ©Â¦ÂÃ¦Â¬Â¡Ã¥ÂÂºÃ§ÂÂ°Ã©Â¡ÂºÃ¥ÂºÂÃ£ÂÂ
 func NormalizeUserIDs(ids []string) ([]string, bool) {
 	seen := make(map[string]struct{}, len(ids))
 	out := make([]string, 0, len(ids))

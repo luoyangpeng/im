@@ -21,6 +21,7 @@ type memStore struct {
 	messages map[string]*Message
 	seq      map[string]int64
 	idem     map[string]*IdemResult
+	joins    map[string]*JoinRequest
 }
 
 func newMemStore() *memStore {
@@ -30,6 +31,7 @@ func newMemStore() *memStore {
 		messages: make(map[string]*Message),
 		seq:      make(map[string]int64),
 		idem:     make(map[string]*IdemResult),
+		joins:    make(map[string]*JoinRequest),
 	}
 }
 
@@ -199,6 +201,118 @@ func (m *memStore) SetMuteUntil(_ context.Context, sdkAppID, groupID, userID str
 	}
 	mem.MuteUntil = muteUntil
 	return 1, nil
+}
+
+func (m *memStore) SetMemberRole(_ context.Context, sdkAppID, groupID, userID, role string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mem, ok := m.members[mKey(sdkAppID, groupID, userID)]
+	if !ok {
+		return 0, nil
+	}
+	mem.Role = role
+	return 1, nil
+}
+
+func (m *memStore) TransferOwner(_ context.Context, sdkAppID, groupID, oldOwnerID, newOwnerID string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, ok := m.groups[gKey(sdkAppID, groupID)]
+	if !ok || g.OwnerID != oldOwnerID || g.Status != statusNormal {
+		return ErrDuplicateKey
+	}
+	oldMem := m.members[mKey(sdkAppID, groupID, oldOwnerID)]
+	newMem := m.members[mKey(sdkAppID, groupID, newOwnerID)]
+	if oldMem == nil || newMem == nil {
+		return ErrDuplicateKey
+	}
+	g.OwnerID = newOwnerID
+	g.UpdatedAt = now
+	oldMem.Role = RoleMember
+	newMem.Role = RoleOwner
+	return nil
+}
+
+func (m *memStore) ListAdminIDs(_ context.Context, sdkAppID, groupID string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, mem := range m.members {
+		if mem.SDKAppID == sdkAppID && mem.GroupID == groupID && isOwnerOrAdmin(mem.Role) {
+			out = append(out, mem.UserID)
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) CreateJoinRequest(_ context.Context, req *JoinRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *req
+	m.joins[req.SDKAppID+":"+req.RequestID] = &cp
+	return nil
+}
+
+func (m *memStore) GetJoinRequest(_ context.Context, sdkAppID, requestID string) (*JoinRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jr, ok := m.joins[sdkAppID+":"+requestID]
+	if !ok {
+		return nil, nil
+	}
+	cp := *jr
+	return &cp, nil
+}
+
+func (m *memStore) FindPendingJoinRequest(_ context.Context, sdkAppID, groupID, fromID string) (*JoinRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, jr := range m.joins {
+		if jr.SDKAppID == sdkAppID && jr.GroupID == groupID && jr.FromID == fromID && jr.Status == JoinPending {
+			cp := *jr
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *memStore) AcceptJoinRequest(_ context.Context, sdkAppID, requestID, handlerID string, member *Member, now time.Time) (*JoinRequest, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jr, ok := m.joins[sdkAppID+":"+requestID]
+	if !ok || jr.Status != JoinPending {
+		if jr != nil {
+			cp := *jr
+			return &cp, false, nil
+		}
+		return nil, false, nil
+	}
+	key := mKey(member.SDKAppID, member.GroupID, member.UserID)
+	if _, exists := m.members[key]; exists {
+		return nil, false, ErrDuplicateKey
+	}
+	jr.Status = JoinAccepted
+	jr.HandledBy = handlerID
+	t := now
+	jr.HandledAt = &t
+	mc := *member
+	m.members[key] = &mc
+	cp := *jr
+	return &cp, true, nil
+}
+
+func (m *memStore) RejectJoinRequest(_ context.Context, sdkAppID, requestID, handlerID string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jr, ok := m.joins[sdkAppID+":"+requestID]
+	if !ok || jr.Status != JoinPending {
+		return false, nil
+	}
+	jr.Status = JoinRejected
+	jr.HandledBy = handlerID
+	t := now
+	jr.HandledAt = &t
+	return true, nil
 }
 
 func (m *memStore) NextSeq(_ context.Context, sdkAppID, groupID string) (int64, error) {
@@ -433,5 +547,170 @@ func TestOwnerCannotQuitAndMuteBlocksSend(t *testing.T) {
 	_, code = svc.Send(ctx, "10001", "u_b", sendBody)
 	if code != errcode.GroupMuted {
 		t.Fatalf("muted send want %d got %d", errcode.GroupMuted, code)
+	}
+}
+
+func TestS10PublicApplyApprove(t *testing.T) {
+	store := newMemStore()
+	svc := testSvc(store, &memPusher{})
+	ctx := context.Background()
+
+	createBody, _ := json.Marshal(map[string]any{"type": TypePublic, "name": "公开群"})
+	resp, code := svc.Create(ctx, "10001", "u_a", createBody)
+	if code != errcode.OK {
+		t.Fatalf("create code=%d", code)
+	}
+	g := resp.(map[string]any)
+	groupID := g["group_id"].(string)
+	if g["type"] != TypePublic {
+		t.Fatalf("type want Public got %v", g["type"])
+	}
+
+	applyBody, _ := json.Marshal(map[string]any{"group_id": groupID, "message": "你好"})
+	applyResp, code := svc.Apply(ctx, "10001", "u_b", applyBody)
+	if code != errcode.OK {
+		t.Fatalf("apply code=%d", code)
+	}
+	requestID := applyResp.(map[string]any)["request_id"].(string)
+	if requestID == "" {
+		t.Fatal("missing request_id")
+	}
+	if mem, _ := store.GetMember(ctx, "10001", groupID, "u_b"); mem != nil {
+		t.Fatal("u_b should not be member before approve")
+	}
+
+	approveBody, _ := json.Marshal(map[string]any{"request_id": requestID, "action": "accept"})
+	_, code = svc.Approve(ctx, "10001", "u_a", approveBody)
+	if code != errcode.OK {
+		t.Fatalf("approve code=%d", code)
+	}
+	if mem, _ := store.GetMember(ctx, "10001", groupID, "u_b"); mem == nil {
+		t.Fatal("u_b should be member after approve")
+	}
+
+	_, code = svc.Apply(ctx, "10001", "u_c", applyBody)
+	if code != errcode.OK {
+		t.Fatalf("second apply code=%d", code)
+	}
+	rejectID := ""
+	for _, jr := range store.joins {
+		if jr.FromID == "u_c" && jr.Status == JoinPending {
+			rejectID = jr.RequestID
+		}
+	}
+	rejectBody, _ := json.Marshal(map[string]any{"request_id": rejectID, "action": "reject"})
+	_, code = svc.Approve(ctx, "10001", "u_a", rejectBody)
+	if code != errcode.OK {
+		t.Fatalf("reject code=%d", code)
+	}
+	if mem, _ := store.GetMember(ctx, "10001", groupID, "u_c"); mem != nil {
+		t.Fatal("u_c should not join after reject")
+	}
+}
+
+func TestS10MeetingHistoryAndAVChatRoom(t *testing.T) {
+	store := newMemStore()
+	svc := testSvc(store, &memPusher{})
+	ctx := context.Background()
+
+	// Meeting：先发消息再建成员，入群后可漫游更早历史。
+	meetBody, _ := json.Marshal(map[string]any{"type": TypeMeeting, "name": "会议"})
+	resp, code := svc.Create(ctx, "10001", "u_a", meetBody)
+	if code != errcode.OK {
+		t.Fatalf("meeting create code=%d", code)
+	}
+	meetID := resp.(map[string]any)["group_id"].(string)
+	sendBody, _ := json.Marshal(map[string]any{
+		"group_id": meetID, "type": 1, "content": map[string]any{"text": "before"}, "client_msg_id": "c_before",
+	})
+	_, code = svc.Send(ctx, "10001", "u_a", sendBody)
+	if code != errcode.OK {
+		t.Fatalf("meeting send code=%d", code)
+	}
+	applyBody, _ := json.Marshal(map[string]any{"group_id": meetID})
+	_, code = svc.Apply(ctx, "10001", "u_b", applyBody)
+	if code != errcode.OK {
+		t.Fatalf("meeting apply code=%d", code)
+	}
+	roamBody, _ := json.Marshal(map[string]any{"group_id": meetID, "last_seq": 0, "count": 20, "direction": "newer"})
+	roamResp, code := svc.Roam(ctx, "10001", "u_b", roamBody)
+	if code != errcode.OK {
+		t.Fatalf("meeting roam code=%d", code)
+	}
+	msgsAny, _ := roamResp.(map[string]any)["messages"].([]map[string]any)
+	if len(msgsAny) == 0 {
+		t.Fatal("meeting member should see history before join")
+	}
+
+	// AVChatRoom：发送不落库，漫游禁止。
+	avBody, _ := json.Marshal(map[string]any{"type": TypeAVChatRoom, "name": "直播间"})
+	avResp, code := svc.Create(ctx, "10001", "u_a", avBody)
+	if code != errcode.OK {
+		t.Fatalf("av create code=%d", code)
+	}
+	avID := avResp.(map[string]any)["group_id"].(string)
+	_, code = svc.Apply(ctx, "10001", "u_b", json.RawMessage(`{"group_id":"`+avID+`"}`))
+	if code != errcode.OK {
+		t.Fatalf("av apply code=%d", code)
+	}
+	avSend, _ := json.Marshal(map[string]any{
+		"group_id": avID, "type": 1, "content": map[string]any{"text": "live"}, "client_msg_id": "c_live",
+	})
+	_, code = svc.Send(ctx, "10001", "u_a", avSend)
+	if code != errcode.OK {
+		t.Fatalf("av send code=%d", code)
+	}
+	if len(store.messages) != 0 {
+		// Meeting tips/messages may exist; filter AV group.
+		for _, msg := range store.messages {
+			if msg.GroupID == avID {
+				t.Fatalf("av message should not persist: %s", msg.MsgID)
+			}
+		}
+	}
+	_, code = svc.Roam(ctx, "10001", "u_b", json.RawMessage(`{"group_id":"`+avID+`","last_seq":0,"count":10}`))
+	if code != errcode.GroupRoamNotAllowed {
+		t.Fatalf("av roam want %d got %d", errcode.GroupRoamNotAllowed, code)
+	}
+	_, code = svc.Invite(ctx, "10001", "u_a", json.RawMessage(`{"group_id":"`+avID+`","member_ids":["u_c"]}`))
+	if code != errcode.GroupTypeNotSupported {
+		t.Fatalf("av invite want %d got %d", errcode.GroupTypeNotSupported, code)
+	}
+}
+
+func TestS10RoleSetAndTransfer(t *testing.T) {
+	store := newMemStore()
+	svc := testSvc(store, &memPusher{})
+	ctx := context.Background()
+
+	createBody, _ := json.Marshal(map[string]any{"name": "角色群", "member_ids": []string{"u_b", "u_c"}})
+	resp, code := svc.Create(ctx, "10001", "u_a", createBody)
+	if code != errcode.OK {
+		t.Fatalf("create code=%d", code)
+	}
+	groupID := resp.(map[string]any)["group_id"].(string)
+
+	roleBody, _ := json.Marshal(map[string]any{"group_id": groupID, "user_id": "u_b", "role": RoleAdmin})
+	_, code = svc.RoleSet(ctx, "10001", "u_a", roleBody)
+	if code != errcode.OK {
+		t.Fatalf("role.set code=%d", code)
+	}
+	mem, _ := store.GetMember(ctx, "10001", groupID, "u_b")
+	if mem == nil || mem.Role != RoleAdmin {
+		t.Fatalf("u_b role want Admin got %+v", mem)
+	}
+
+	transferBody, _ := json.Marshal(map[string]any{"group_id": groupID, "new_owner_id": "u_c"})
+	_, code = svc.Transfer(ctx, "10001", "u_a", transferBody)
+	if code != errcode.OK {
+		t.Fatalf("transfer code=%d", code)
+	}
+	g, _ := store.GetGroup(ctx, "10001", groupID)
+	if g.OwnerID != "u_c" {
+		t.Fatalf("owner want u_c got %s", g.OwnerID)
+	}
+	oldOwner, _ := store.GetMember(ctx, "10001", groupID, "u_a")
+	if oldOwner == nil || oldOwner.Role != RoleMember {
+		t.Fatalf("old owner role want Member got %+v", oldOwner)
 	}
 }

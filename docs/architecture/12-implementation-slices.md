@@ -257,9 +257,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK。下一优先可选 S9（Presence/推送 Worker）或 S10（群类型扩展）。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型。下一优先 S9（Presence/推送 Worker）。**
 
-完成后即可具备单聊全媒体/自定义消息、Work 群、资料关系链、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -274,7 +274,7 @@ docs/architecture/
 [x] S7 Admin REST + 回调基础
 [x] S8 关系链与资料
 [ ] S9 服务拆分 / Presence / 推送与回调 Worker（已提前实现断网 sync.pull 与迁移期双轨桥接）
-[ ] S10 多群类型
+[x] S10 多群类型（Public 审批 / Meeting 入群前历史 / AVChatRoom 弱持久广播 / role.set / transfer）
 [ ] S11 审核
 [ ] S12 音视频信令
 [ ] S13 管理后台 UI

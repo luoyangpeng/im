@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS im_groups (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id    VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     group_id      VARCHAR(64)     NOT NULL COMMENT '群唯一标识（前缀 g_）',
-    type          VARCHAR(16)     NOT NULL DEFAULT 'Work' COMMENT '群类型：Work=好友工作群（S6）；后续扩展 Public/Meeting/AVChatRoom',
+    type          VARCHAR(16)     NOT NULL DEFAULT 'Work' COMMENT '群类型：Work=好友工作群 Public=陌生人社交群 Meeting=临时会议群 AVChatRoom=直播音视频聊天室',
     name          VARCHAR(128)    NOT NULL COMMENT '群名称',
     owner_id      VARCHAR(64)     NOT NULL COMMENT '群主用户 ID',
     notification  VARCHAR(512)    NOT NULL DEFAULT '' COMMENT '群公告',
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS im_groups (
     UNIQUE KEY uniq_app_group (sdk_app_id, group_id),
     KEY idx_app_owner (sdk_app_id, owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='群基础资料与状态表（S6 Work）';
+  COMMENT='群基础资料与状态表';
 
 CREATE TABLE IF NOT EXISTS im_group_members (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',

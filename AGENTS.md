@@ -7,7 +7,7 @@
 ## 1. 项目概览与架构边界
 
 - **语言与依赖**：Go（最低兼容 Go 1.22+，当前以 `go.mod` 为准）、MySQL 8.0、Redis 7。
-- **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S8（工程骨架、登录/踢下线、单聊全媒体、漫游/撤回/已读、会话未读、Work 群、Admin REST/回调、资料与关系链）。S0–S7 采用 `cmd/im` 单进程多 package 装配，后续按切片平滑拆分微服务。
+- **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S8 与 S10（工程骨架、登录/踢下线、单聊全媒体、漫游/撤回/已读、会话未读、Work/Public/Meeting/AVChatRoom 群、Admin REST/回调、资料与关系链）。S0–S7 采用 `cmd/im` 单进程多 package 装配，后续按切片平滑拆分微服务。
 - **核心目录与依赖方向**：
   - `cmd/im/`：单体装配入口（Composition Root），仅负责初始化依赖、装配业务域与优雅停机，**不包含核心业务逻辑**。
   - `cmd/migrate/`：基于 `pressly/goose` 的独立数据库迁移 CLI。
@@ -69,7 +69,7 @@ go test -race ./...
 
 - **语言**：回复、分析、文档与代码注释均使用**中文**（技术术语、标识符、协议字段名保留英文）。
 - **格式化与导入**：必须通过 `gofmt`；`import` 严格分三组（Go 标准库 / 第三方依赖 / 本项目 `im/...`），组间空行；使用 `any` 替代 `interface{}`；避免点导入与不必要别名（日志包统一用 `applog "im/internal/pkg/log"`）。
-- **命名**：文件全小写下划线；缩略词统一大小写（`SDKAppID`/`sdkAppID`、`UserID`/`userID`、`ClientMsgID`、`HTTPAddr`、`WSPath`、`IdemTTL`、`UTC`）；避免包名重复（`c2c.Service` 而非 `c2c.C2CService`）；接收者用 1–2 字母简称，禁止 `this`/`self`/`me`。
+- **命名**：文件全小写下划线且按业务职责命名（严禁用切片号/版本号/日期，如 `s10.go`、`v2.go`，避免重复包名）；缩略词统一大小写（`SDKAppID`/`sdkAppID`、`UserID`/`userID`、`ClientMsgID`、`HTTPAddr`、`WSPath`、`IdemTTL`、`UTC`）；避免包名重复（`c2c.Service` 而非 `c2c.C2CService`）；接收者用 1–2 字母简称，禁止 `this`/`self`/`me`。
 - **GoDoc 注释**：每个包与所有导出符号（类型、函数、方法、接口、常量组、哨兵错误）必须具备以符号名开头的中文 GoDoc 注释；并发受保护字段、带单位字段、枚举字段需加注释；注释解释“为什么”而非复述代码；特殊标记统一格式 `// TODO(S9): ...`、`// FIXME(S1): ...`，禁止裸 `TODO`。
 
 ### 3.2 多租户、协议与时间
@@ -81,7 +81,7 @@ go test -race ./...
 ### 3.3 MySQL 与迁移（强制规范）
 
 - **禁止在 `store.go` 中硬编码 DDL**；所有表结构与索引变更必须新增 `migrations/NNNNN_snake_case_desc.sql`，同时提供 `-- +goose Up` 与 `-- +goose Down`，严禁修改已在共享环境执行过的历史迁移脚本。
-- **中文 COMMENT 红线**：新建表、新增字段、修改字段时，**表 COMMENT 与每个字段 COMMENT 缺一不可**；枚举取值、时间单位/UTC 语义、可空业务含义必须写进 COMMENT。
+- **中文 COMMENT 红线**：新建表、新增字段、修改字段时，**表 COMMENT 与每个字段 COMMENT 缺一不可**；枚举取值、时间单位/UTC 语义、可空业务含义必须写进 COMMENT；**禁止**在 COMMENT 中写入切片/迭代编号（如 `S10 Public 审批流`）。
 - **表与索引约定**：业务表名统一 `im_` 前缀 + 复数 `snake_case`（如 `im_c2c_messages`、`im_groups`），统一 `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`；主键 `id BIGINT UNSIGNED AUTO_INCREMENT`；唯一索引 `uniq_`、普通索引 `idx_`，业务索引优先以 `sdk_app_id` 为前缀。
 - **错误隔离**：`sql.ErrNoRows`、唯一键冲突（MySQL `1062`）等底层驱动错误必须在 `store.go` 转换为领域语义或包级哨兵错误（如 `ErrDuplicateKey`），禁止在 `service.go` 耦合驱动错误或向客户端泄露原始 SQL 错误。
 - **SQL 查询（性能优先）**：SQL 只写在 `store.go`，一律占位符参数化，禁止拼接外部输入；禁止 `SELECT *`；业务表语句必须带 `sdk_app_id` 等值条件并命中索引（新增/修改查询须 `EXPLAIN`，不得全表扫描）；Go 参数类型与列类型一致，禁止在索引列上使用函数或产生隐式类型转换；多行查询必须带服务端夹紧的 `LIMIT`，在线接口使用游标分页而非 `OFFSET`；禁止循环内逐条查询（N+1）与跨业务域 `JOIN`；`UPDATE`/`DELETE` 必须带命中索引的 `WHERE`，大批量变更分批执行；禁止 `INSERT IGNORE`、`REPLACE INTO` 与 SQL 内 `NOW()`；事务保持短小、全部经 `*sql.Tx` 执行且事务内不做 Redis/HTTP/MQ 调用；统一使用 `*Context` 方法，结果集必须 `Close` 并检查 `rows.Err()`。
