@@ -1,14 +1,20 @@
-# 自建 IM（S0–S2）
+# 自建 IM（S0–S5 / S7 / S8 + 腾讯云平滑迁移套件）
 
-按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 落地的最小可聊天 IM：工程骨架、WebSocket 登录/踢下线、单聊文本。
+按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 落地，覆盖单聊全媒体/自定义消息、漫游/撤回/已读、会话未读与断网增量同步、Admin REST 与业务回调、用户资料与好友/黑名单关系链，并提供腾讯云 IM 历史数据迁移 CLI、灰度双轨桥接层及四端轻量 SDK。
 
 ## 能力
 
-| 切片 | 能力 |
+| 切片 / 模块 | 能力 |
 | --- | --- |
 | S0 | 配置、日志、MySQL/Redis、`GET /healthz`、优雅退出 |
 | S1 | WebSocket、`auth.login` / `logout` / `kick_ack`、心跳、同平台踢旧 |
-| S2 | `c2c.send`、`push.c2c.msg`、`client_msg_id` 去重 |
+| S2 | `c2c.send`、`push.c2c.msg`、`client_msg_id` 去重、发送方多端回显 |
+| S3 | `c2c.roam` / `c2c.revoke` / `c2c.read` |
+| S4 | `conv.list` / `pin` / `mute` / `delete` / `read`、`sync.pull` 增量同步、未读与 `push.conv.update` |
+| S5 | `media.prepare` / `media.finish`（S3/COS/OSS 预签名直传）与图片/语音/视频/文件/位置/表情/自定义消息 |
+| S7 | `/v1/admin/*`（AdminSig 防重放、账号导入/失效踢人、代发/批量/强撤/查历史）、`BeforeSendMsg` / `AfterSendMsg` 回调 |
+| S8 | `profile.get/set`、`friend.*`、`blacklist.*` 与单聊黑名单拦截 |
+| 迁移与双轨 | `cmd/txmigrate` 历史迁移 CLI、`internal/bridge` 灰度双轨双向防环桥接、`sdks/` 四端轻量 SDK |
 
 ## 依赖
 
@@ -89,7 +95,7 @@ Compose 内 `im` 服务通过环境变量覆盖 MySQL/Redis 地址。
 go run ./scripts/e2e
 ```
 
-覆盖：healthz、双端登录、同平台踢旧、A↔B 文本、重复 `client_msg_id`。
+覆盖：healthz、双端登录、同平台踢旧、A↔B 文本、重复 `client_msg_id`、漫游/撤回/已读、会话列表与未读。
 
 ## 配置
 

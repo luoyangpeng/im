@@ -188,6 +188,8 @@ AVChatRoom 可写入短期表或不落库，仅走实时通道。
 
 ### 3.8 conversations（云端会话镜像与已读游标）
 
+逻辑模型：
+
 ```json
 {
   "sdk_app_id": "10001",
@@ -204,17 +206,41 @@ AVChatRoom 可写入短期表或不落库，仅走实时通道。
   "unread": 3,
   "pinned": false,
   "muted": false,
+  "deleted_at": null,
+  "created_at": "ISODate",
   "updated_at": "ISODate"
 }
 ```
 
+MySQL 表 `conversations`（S4）：
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | `BIGINT UNSIGNED` | 主键 |
+| `sdk_app_id` | `VARCHAR(64)` | 租户 |
+| `user_id` | `VARCHAR(64)` | 会话归属用户 |
+| `conv_id` | `VARCHAR(160)` | `c2c:{min}:{max}` 或 `group:{group_id}` |
+| `conv_type` | `VARCHAR(16)` | `c2c` / `group` |
+| `peer_id` | `VARCHAR(64)` | 单聊对端；群聊可空 |
+| `last_msg_id` | `VARCHAR(64)` | 最近消息 ID |
+| `last_msg_seq` | `BIGINT` | 最近消息 seq |
+| `last_msg_summary` | `JSON` | 列表摘要（文本已截断预览） |
+| `last_time` | `DATETIME(6)` | 最近消息时间（UTC） |
+| `self_read_seq` | `BIGINT` | 本端已读游标 |
+| `peer_read_seq` | `BIGINT` | 对端已读游标（单聊） |
+| `unread` | `BIGINT` | 未读镜像（热路径以 Redis 为准） |
+| `pinned` | `TINYINT(1)` | 是否置顶 |
+| `muted` | `TINYINT(1)` | 是否免打扰 |
+| `deleted_at` | `DATETIME(6)` | 软删时间；空表示可见 |
+| `created_at` / `updated_at` | `DATETIME(6)` | UTC |
+
 索引：
 
-- `unique(sdk_app_id, user_id, conv_id)`
-- `{sdk_app_id, user_id, pinned: -1, last_time: -1}`（会话列表分页排序）
-- `{sdk_app_id, user_id, updated_at: 1}`（断网重连 `sync.pull` 增量同步游标）
+- `uniq_user_conv(sdk_app_id, user_id, conv_id)`
+- `idx_user_list(sdk_app_id, user_id, pinned, last_time)`（会话列表：`ORDER BY pinned DESC, last_time DESC, conv_id DESC`）
+- `idx_user_updated(sdk_app_id, user_id, updated_at)`（断网重连 `sync.pull` 增量同步游标，S9）
 
-规范：`conv_id` 统一为 `c2c:{min}:{max}` 或 `group:{group_id}`；热路径未读以 Redis 为准，MySQL 持久化已读游标并作冷启动与重建源。
+规范：`conv_id` 统一为 `c2c:{min}:{max}` 或 `group:{group_id}`；热路径未读以 Redis `unread:*` / `unread_total:*` 为准（默认 TTL 90d，更新时刷新），MySQL 持久化已读游标、摘要与列表排序并作冷启动与重建源。软删后新消息 upsert 清空 `deleted_at` 复活会话。
 
 ### 3.9 devices（推送 Token）
 
@@ -409,9 +435,9 @@ AVChatRoom 可写入短期表或不落库，仅走实时通道。
 | `admin:nonce:{app}:{nonce}` | String | Admin REST 请求防重放 | 300s |
 | `seq:c2c:{app}:{conv_key}` | String(Int) | 单聊会话递增序列号（缺失时从 `c2c_messages` 回源初始化） | 长期（热键常驻） |
 | `seq:group:{app}:{group_id}` | String(Int) | 群聊递增序列号（缺失时从 `group_messages` 回源初始化） | 长期（热键常驻） |
-| `unread:{app}:{user}:{conv}` | String/Int | 会话未读 | 长期 |
-| `unread_total:{app}:{user}` | String/Int | 总未读 | 长期 |
-| `read:{app}:{user}:{peer}` | String(Int) | 单聊已读游标（`self_read_seq` 热路径；仅单调递增） | 可配（默认 30d，S4 将镜像到 MySQL `conversations`） |
+| `unread:{app}:{user}:{conv}` | String/Int | 会话未读（热路径；`conv` 为完整 `conv_id`） | 可配（默认 90d，更新刷新） |
+| `unread_total:{app}:{user}` | String/Int | 总未读 | 可配（默认 90d，更新刷新） |
+| `read:{app}:{user}:{peer}` | String(Int) | 单聊已读游标（`self_read_seq` 热路径；仅单调递增；S4 同步镜像到 MySQL `conversations.self_read_seq`） | 可配（默认 30d） |
 | `idem:{app}:{from}:{to}:{client_msg_id}` | String(JSON) | 单聊发送去重（含 `msg_id`/`msg_seq`/`created_at`） | 24h |
 | `idem:group:{app}:{group}:{from}:{client_msg_id}` | String(JSON) | 群聊发送去重 | 24h |
 | `rl:{app}:{user}:{api}` | String | 限流计数 | 窗口 |
@@ -421,6 +447,9 @@ AVChatRoom 可写入短期表或不落库，仅走实时通道。
 | `desk:queue:{app}:{sg}` | List/ZSet | 技能组排队 | 会话结束清理 |
 | `desk:agent:{app}:{agent}` | Hash | 坐席并发与状态 | 心跳刷新 |
 | `desk:session:{app}:{sid}` | Hash | 会话热状态 | 结束短 TTL |
+| `media:upload:{app}:{object_key}` | String(JSON) | 预签名上传临时票据（含 MIME、预期大小、归属用户） | 可配（默认 1h） |
+| `im:route:self:{app}` | Set | 双轨迁移期已切入自建 IM 的 `user_id` 集合（灰度路由真值） | 长期（切换完成下线清理） |
+| `bridge:msgmap:{app}:{key}` | String | 双轨期腾讯 `MsgKey` 与自建 `msg_id` 双向映射（支持撤回透传） | 7d |
 
 ---
 

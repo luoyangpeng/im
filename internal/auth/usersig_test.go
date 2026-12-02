@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"strconv"
@@ -137,5 +138,38 @@ func TestServiceVerifyLogin(t *testing.T) {
 				t.Fatalf("VerifyLogin()=%d, want %d", got, tc.wantCode)
 			}
 		})
+	}
+}
+
+type memRevStore struct {
+	m map[string]int64
+}
+
+func (r *memRevStore) GetInvalidBefore(_ context.Context, sdkAppID, userID string) (int64, error) {
+	return r.m[sdkAppID+":"+userID], nil
+}
+
+func (r *memRevStore) SetInvalidBefore(_ context.Context, sdkAppID, userID string, ts int64, _ time.Duration) error {
+	r.m[sdkAppID+":"+userID] = ts
+	return nil
+}
+
+func TestVerifyLoginRevocation(t *testing.T) {
+	cfg := config.Default()
+	cfg.Auth.Secrets = map[string]string{"10001": "s1"}
+	svc := New(cfg)
+	rs := &memRevStore{m: make(map[string]int64)}
+	svc.SetRevocationStore(rs)
+
+	now := time.Now().UTC()
+	oldSig := SignWithIssuedAt("s1", "10001", "u_a", now.Unix()-10, now.Add(time.Hour).Unix())
+	newSig := SignWithIssuedAt("s1", "10001", "u_a", now.Unix()+10, now.Add(time.Hour).Unix())
+	_ = svc.InvalidateAccount(context.Background(), "10001", "u_a", now.Unix(), time.Hour)
+
+	if got := svc.VerifyLogin("10001", "u_a", oldSig); got != errcode.AuthAccountInvalidated {
+		t.Fatalf("oldSig code=%d, want %d", got, errcode.AuthAccountInvalidated)
+	}
+	if got := svc.VerifyLogin("10001", "u_a", newSig); got != errcode.OK {
+		t.Fatalf("newSig code=%d, want 0", got)
 	}
 }

@@ -16,13 +16,20 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
 
+	"im/internal/admin"
 	"im/internal/auth"
+	"im/internal/bridge"
 	"im/internal/c2c"
+	"im/internal/callback"
 	"im/internal/config"
+	"im/internal/conversation"
 	"im/internal/gateway"
+	"im/internal/media"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
 	"im/internal/pkg/migrate"
+	"im/internal/profile"
+	"im/internal/tencentim"
 )
 
 func main() {
@@ -86,12 +93,54 @@ func main() {
 
 	// 装配业务域与网关
 	authSvc := auth.New(cfg)
+	authSvc.SetRevocationStore(auth.NewRedisRevocationStore(rdb))
 	routes := gateway.NewRouteStore(rdb)
 	gw := gateway.NewServer(cfg, authSvc, routes, logger, counters)
 
 	c2cStore := c2c.NewStore(db, rdb)
 	c2cSvc := c2c.New(cfg, c2cStore, gw, logger, counters)
+
+	convStore := conversation.NewStore(db, rdb)
+	convSvc := conversation.New(cfg, convStore, gw, logger, counters)
+	c2cSvc.SetConversationHook(convSvc)
+
+	mediaStore := media.NewStore(rdb)
+	mediaSvc := media.New(cfg, mediaStore, logger, counters)
+
+	cbDispatcher := callback.New(cfg, logger, counters)
+	c2cSvc.SetBeforeSendHook(cbDispatcher)
+	c2cSvc.AddAfterSendHook(cbDispatcher)
+
+	profileStore := profile.NewStore(db)
+	profileSvc := profile.New(profileStore, gw, logger, counters)
+	profileSvc.SetEventNotifier(cbDispatcher)
+	c2cSvc.SetRelationChecker(profileSvc)
+
+	adminStore := admin.NewStore(db, rdb)
+	adminHandler := admin.NewHandler(cfg, adminStore, authSvc, gw, c2cSvc, cbDispatcher, logger, counters)
+	adminHandler.SetProfileAdmin(profileSvc)
+
+	var txSender bridge.TencentSender
+	if cfg.Bridge.TencentSDKAppID != "" && cfg.Bridge.TencentSecretKey != "" {
+		txSender = tencentim.NewClient(
+			cfg.Bridge.TencentAPIBaseURL,
+			cfg.Bridge.TencentSDKAppID,
+			cfg.Bridge.TencentSecretKey,
+			cfg.Bridge.TencentAdminUser,
+		)
+	}
+	bridgeStore := bridge.NewStore(rdb)
+	bridgeSvc := bridge.New(cfg, bridgeStore, c2cSvc, txSender, logger, counters)
+	adminHandler.SetBridgeRouteAdmin(bridgeSvc)
+	if cfg.Bridge.Enabled {
+		c2cSvc.AddAfterSendHook(bridgeSvc)
+		c2cSvc.AddAfterRevokeHook(bridgeSvc)
+	}
+
 	gw.SetC2C(c2cSvc)
+	gw.SetConversation(convSvc)
+	gw.SetMedia(mediaSvc)
+	gw.SetProfile(profileSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +169,10 @@ func main() {
 		_ = json.NewEncoder(w).Encode(counters.Snapshot())
 	})
 	mux.HandleFunc(cfg.Server.WSPath, gw.HandleWS)
+	mux.Handle("/v1/admin/", adminHandler)
+	if cfg.Bridge.Enabled {
+		mux.HandleFunc("/v1/bridge/tencent/callback", bridgeSvc.ServeTencentCallback)
+	}
 
 	httpServer := &http.Server{
 		Addr:         cfg.Server.HTTPAddr,
@@ -131,6 +184,10 @@ func main() {
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 	go gw.WatchHeartbeat(runCtx)
+	cbDispatcher.Start(runCtx)
+	if cfg.Bridge.Enabled {
+		bridgeSvc.Start(runCtx)
+	}
 
 	go func() {
 		logger.Info("im started", "addr", cfg.Server.HTTPAddr, "ws", cfg.Server.WSPath, "node", cfg.Server.NodeID)
@@ -156,6 +213,10 @@ func main() {
 	gw.CloseAll()
 	if err := gw.Wait(shutdownCtx); err != nil {
 		logger.Warn("gateway drain timeout", "err", err)
+	}
+	cbDispatcher.Wait()
+	if cfg.Bridge.Enabled {
+		bridgeSvc.Wait()
 	}
 	if err := db.Close(); err != nil {
 		logger.Warn("mysql close", "err", err)

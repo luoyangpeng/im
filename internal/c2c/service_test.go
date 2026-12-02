@@ -232,7 +232,7 @@ func TestSendValidation(t *testing.T) {
 		{"self send", `{"to":"u_a","type":1,"content":{"text":"hi"},"client_msg_id":"c1"}`, errcode.C2CInvalidParam},
 		{"colon in to", `{"to":"u:b","type":1,"content":{"text":"hi"},"client_msg_id":"c1"}`, errcode.C2CInvalidParam},
 		{"colon in client_msg_id", `{"to":"u_b","type":1,"content":{"text":"hi"},"client_msg_id":"c:1"}`, errcode.C2CInvalidParam},
-		{"unsupported msg type", `{"to":"u_b","type":2,"content":{"text":"hi"},"client_msg_id":"c1"}`, errcode.C2CNotSupported},
+		{"unsupported msg type", `{"to":"u_b","type":99,"content":{"text":"hi"},"client_msg_id":"c1"}`, errcode.C2CNotSupported},
 		{"non-string text", `{"to":"u_b","type":1,"content":{"text":123},"client_msg_id":"c1"}`, errcode.C2CInvalidParam},
 		{"empty text", `{"to":"u_b","type":1,"content":{"text":""},"client_msg_id":"c1"}`, errcode.C2CInvalidParam},
 		{"text exceeds max bytes", `{"to":"u_b","type":1,"content":{"text":"` + strings.Repeat("a", 33) + `"},"client_msg_id":"c1"}`, errcode.C2CInvalidParam},

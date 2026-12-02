@@ -22,8 +22,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: usersig -user <user_id> [-app 10001] [-secret ...] [-ttl 24h]")
 		os.Exit(2)
 	}
-	expireAt := time.Now().UTC().Add(*ttl).Unix()
-	sig := auth.Sign(*secret, *sdkAppID, *userID, expireAt)
+	now := time.Now().UTC()
+	issuedAt := now.Unix()
+	expireAt := now.Add(*ttl).Unix()
+	sig := auth.SignWithIssuedAt(*secret, *sdkAppID, *userID, issuedAt, expireAt)
 	fmt.Printf("%s\n", sig)
-	fmt.Fprintf(os.Stderr, "sdk_app_id=%s user_id=%s expire_at=%d\n", *sdkAppID, *userID, expireAt)
+	fmt.Fprintf(os.Stderr, "sdk_app_id=%s user_id=%s issued_at=%d expire_at=%d\n", *sdkAppID, *userID, issuedAt, expireAt)
 }

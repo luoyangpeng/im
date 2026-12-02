@@ -7,7 +7,7 @@
 ## 1. 项目概览与架构边界
 
 - **语言与依赖**：Go（最低兼容 Go 1.22+，当前以 `go.mod` 为准）、MySQL 8.0、Redis 7。
-- **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S3（工程骨架、WebSocket 登录/踢下线、单聊文本、漫游/撤回/已读）。S0–S7 采用 `cmd/im` 单进程多 package 装配，后续按切片平滑拆分微服务。
+- **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S4（工程骨架、WebSocket 登录/踢下线、单聊文本、漫游/撤回/已读、会话+未读）。S0–S7 采用 `cmd/im` 单进程多 package 装配，后续按切片平滑拆分微服务。
 - **核心目录与依赖方向**：
   - `cmd/im/`：单体装配入口（Composition Root），仅负责初始化依赖、装配业务域与优雅停机，**不包含核心业务逻辑**。
   - `cmd/migrate/`：基于 `pressly/goose` 的独立数据库迁移 CLI。

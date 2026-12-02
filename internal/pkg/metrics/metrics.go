@@ -5,34 +5,84 @@ import "sync/atomic"
 
 // Counters 保存网关连接、登录、踢下线及单聊关键路径的核心计数器，所有字段均并发安全。
 type Counters struct {
-	Connections   atomic.Int64 // 当前存活的 WebSocket 连接数
-	LoginOK       atomic.Int64 // 登录成功累计次数
-	LoginFail     atomic.Int64 // 登录失败累计次数
-	C2CSendOK     atomic.Int64 // 单聊发送成功（含幂等命中）累计次数
-	C2CSendFail   atomic.Int64 // 单聊发送失败累计次数
-	C2CRoamOK     atomic.Int64 // 单聊漫游成功累计次数
-	C2CRoamFail   atomic.Int64 // 单聊漫游失败累计次数
-	C2CRevokeOK   atomic.Int64 // 单聊撤回成功（含幂等）累计次数
-	C2CRevokeFail atomic.Int64 // 单聊撤回失败累计次数
-	C2CReadOK     atomic.Int64 // 单聊已读上报成功累计次数
-	C2CReadFail   atomic.Int64 // 单聊已读上报失败累计次数
-	Kick          atomic.Int64 // 触发踢下线累计次数
+	Connections          atomic.Int64 // 当前存活的 WebSocket 连接数
+	LoginOK              atomic.Int64 // 登录成功累计次数
+	LoginFail            atomic.Int64 // 登录失败累计次数
+	C2CSendOK            atomic.Int64 // 单聊发送成功（含幂等命中）累计次数
+	C2CSendFail          atomic.Int64 // 单聊发送失败累计次数
+	C2CRoamOK            atomic.Int64 // 单聊漫游成功累计次数
+	C2CRoamFail          atomic.Int64 // 单聊漫游失败累计次数
+	C2CRevokeOK          atomic.Int64 // 单聊撤回成功（含幂等）累计次数
+	C2CRevokeFail        atomic.Int64 // 单聊撤回失败累计次数
+	C2CReadOK            atomic.Int64 // 单聊已读上报成功累计次数
+	C2CReadFail          atomic.Int64 // 单聊已读上报失败累计次数
+	ConvListOK           atomic.Int64 // 会话列表成功累计次数
+	ConvListFail         atomic.Int64 // 会话列表失败累计次数
+	ConvMutateOK         atomic.Int64 // 会话置顶/免打扰/删除/清未读成功累计次数
+	ConvMutateFail       atomic.Int64 // 会话变更失败累计次数
+	SyncPullOK           atomic.Int64 // 断网增量同步成功累计次数
+	SyncPullFail         atomic.Int64 // 断网增量同步失败累计次数
+	MediaPrepareOK       atomic.Int64 // 媒体预签名成功累计次数
+	MediaPrepareFail     atomic.Int64 // 媒体预签名失败累计次数
+	MediaFinishOK        atomic.Int64 // 媒体确认成功累计次数
+	MediaFinishFail      atomic.Int64 // 媒体确认失败累计次数
+	AdminReqOK           atomic.Int64 // Admin REST 成功累计次数
+	AdminReqFail         atomic.Int64 // Admin REST 失败累计次数
+	CallbackBeforeOK     atomic.Int64 // 发前回调放行或替换次数
+	CallbackBeforeReject atomic.Int64 // 发前回调拒绝次数
+	CallbackBeforeFail   atomic.Int64 // 发前回调异常或超时次数
+	CallbackAfterOK      atomic.Int64 // 发后异步回调成功次数
+	CallbackAfterFail    atomic.Int64 // 发后异步回调失败次数
+	ProfileOK            atomic.Int64 // 资料读写成功次数
+	ProfileFail          atomic.Int64 // 资料读写失败次数
+	RelationOK           atomic.Int64 // 好友/黑名单操作成功次数
+	RelationFail         atomic.Int64 // 好友/黑名单操作失败次数
+	BridgeTxToSelfOK     atomic.Int64 // 双轨桥接腾讯转自建成功次数
+	BridgeTxToSelfFail   atomic.Int64 // 双轨桥接腾讯转自建失败次数
+	BridgeSelfToTxOK     atomic.Int64 // 双轨桥接自建转腾讯成功次数
+	BridgeSelfToTxFail   atomic.Int64 // 双轨桥接自建转腾讯失败次数
+	Kick                 atomic.Int64 // 触发踢下线累计次数
 }
 
 // Snapshot 返回当前各指标计数器的瞬时快照，键名统一使用 snake_case。
 func (c *Counters) Snapshot() map[string]int64 {
 	return map[string]int64{
-		"connections":     c.Connections.Load(),
-		"login_ok":        c.LoginOK.Load(),
-		"login_fail":      c.LoginFail.Load(),
-		"c2c_send_ok":     c.C2CSendOK.Load(),
-		"c2c_send_fail":   c.C2CSendFail.Load(),
-		"c2c_roam_ok":     c.C2CRoamOK.Load(),
-		"c2c_roam_fail":   c.C2CRoamFail.Load(),
-		"c2c_revoke_ok":   c.C2CRevokeOK.Load(),
-		"c2c_revoke_fail": c.C2CRevokeFail.Load(),
-		"c2c_read_ok":     c.C2CReadOK.Load(),
-		"c2c_read_fail":   c.C2CReadFail.Load(),
-		"kick":            c.Kick.Load(),
+		"connections":            c.Connections.Load(),
+		"login_ok":               c.LoginOK.Load(),
+		"login_fail":             c.LoginFail.Load(),
+		"c2c_send_ok":            c.C2CSendOK.Load(),
+		"c2c_send_fail":          c.C2CSendFail.Load(),
+		"c2c_roam_ok":            c.C2CRoamOK.Load(),
+		"c2c_roam_fail":          c.C2CRoamFail.Load(),
+		"c2c_revoke_ok":          c.C2CRevokeOK.Load(),
+		"c2c_revoke_fail":        c.C2CRevokeFail.Load(),
+		"c2c_read_ok":            c.C2CReadOK.Load(),
+		"c2c_read_fail":          c.C2CReadFail.Load(),
+		"conv_list_ok":           c.ConvListOK.Load(),
+		"conv_list_fail":         c.ConvListFail.Load(),
+		"conv_mutate_ok":         c.ConvMutateOK.Load(),
+		"conv_mutate_fail":       c.ConvMutateFail.Load(),
+		"sync_pull_ok":           c.SyncPullOK.Load(),
+		"sync_pull_fail":         c.SyncPullFail.Load(),
+		"media_prepare_ok":       c.MediaPrepareOK.Load(),
+		"media_prepare_fail":     c.MediaPrepareFail.Load(),
+		"media_finish_ok":        c.MediaFinishOK.Load(),
+		"media_finish_fail":      c.MediaFinishFail.Load(),
+		"admin_req_ok":           c.AdminReqOK.Load(),
+		"admin_req_fail":         c.AdminReqFail.Load(),
+		"callback_before_ok":     c.CallbackBeforeOK.Load(),
+		"callback_before_reject": c.CallbackBeforeReject.Load(),
+		"callback_before_fail":   c.CallbackBeforeFail.Load(),
+		"callback_after_ok":      c.CallbackAfterOK.Load(),
+		"callback_after_fail":    c.CallbackAfterFail.Load(),
+		"profile_ok":             c.ProfileOK.Load(),
+		"profile_fail":           c.ProfileFail.Load(),
+		"relation_ok":            c.RelationOK.Load(),
+		"relation_fail":          c.RelationFail.Load(),
+		"bridge_tx_to_self_ok":   c.BridgeTxToSelfOK.Load(),
+		"bridge_tx_to_self_fail": c.BridgeTxToSelfFail.Load(),
+		"bridge_self_to_tx_ok":   c.BridgeSelfToTxOK.Load(),
+		"bridge_self_to_tx_fail": c.BridgeSelfToTxFail.Load(),
+		"kick":                   c.Kick.Load(),
 	}
 }

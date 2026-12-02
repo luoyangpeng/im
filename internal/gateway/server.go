@@ -36,6 +36,36 @@ type C2CHandler interface {
 	Read(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 }
 
+// ConversationHandler 定义网关对会话领域的最小依赖接口。
+type ConversationHandler interface {
+	List(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Pin(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Mute(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Delete(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Read(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	SyncPull(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
+// MediaHandler 定义网关对媒体预签名上传领域的最小依赖接口。
+type MediaHandler interface {
+	Prepare(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Finish(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
+// ProfileHandler 定义网关对资料与关系链领域的最小依赖接口。
+type ProfileHandler interface {
+	GetProfile(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	SetProfile(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	AddFriend(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	RespondFriend(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	DeleteFriend(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	ListFriends(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	ListFriendApplications(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	AddBlacklist(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	RemoveBlacklist(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	ListBlacklist(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
 // Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
 type Router interface {
 	SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error
@@ -50,6 +80,9 @@ type Server struct {
 	cfg      *config.Config
 	auth     Authenticator
 	c2c      C2CHandler
+	conv     ConversationHandler
+	media    MediaHandler
+	profile  ProfileHandler
 	hub      *Hub
 	routes   Router
 	log      *slog.Logger
@@ -94,6 +127,21 @@ func (s *Server) checkOrigin(r *http.Request) bool {
 // SetC2C 注入单聊业务处理器（由 cmd/im 在启动装配阶段调用）。
 func (s *Server) SetC2C(svc C2CHandler) {
 	s.c2c = svc
+}
+
+// SetConversation 注入会话业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetConversation(svc ConversationHandler) {
+	s.conv = svc
+}
+
+// SetMedia 注入媒体上传业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetMedia(svc MediaHandler) {
+	s.media = svc
+}
+
+// SetProfile 注入资料与关系链业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetProfile(svc ProfileHandler) {
+	s.profile = svc
 }
 
 // Hub 返回本机连接表实例。
@@ -252,6 +300,66 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 		s.handleC2CRevoke(c, f)
 	case "c2c.read":
 		s.handleC2CRead(c, f)
+	case "conv.list":
+		s.handleConvList(c, f)
+	case "conv.pin":
+		s.handleConvPin(c, f)
+	case "conv.mute":
+		s.handleConvMute(c, f)
+	case "conv.delete":
+		s.handleConvDelete(c, f)
+	case "conv.read":
+		s.handleConvRead(c, f)
+	case "sync.pull":
+		s.handleSyncPull(c, f)
+	case "media.prepare":
+		s.handleMediaCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.media.Prepare(ctx, sdkAppID, userID, body)
+		})
+	case "media.finish":
+		s.handleMediaCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.media.Finish(ctx, sdkAppID, userID, body)
+		})
+	case "profile.get":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.GetProfile(ctx, sdkAppID, userID, body)
+		})
+	case "profile.set":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.SetProfile(ctx, sdkAppID, userID, body)
+		})
+	case "friend.add":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.AddFriend(ctx, sdkAppID, userID, body)
+		})
+	case "friend.response":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.RespondFriend(ctx, sdkAppID, userID, body)
+		})
+	case "friend.delete":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.DeleteFriend(ctx, sdkAppID, userID, body)
+		})
+	case "friend.list":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.ListFriends(ctx, sdkAppID, userID, body)
+		})
+	case "friend.application.list":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.ListFriendApplications(ctx, sdkAppID, userID, body)
+		})
+	case "blacklist.add":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.AddBlacklist(ctx, sdkAppID, userID, body)
+		})
+	case "blacklist.remove":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.RemoveBlacklist(ctx, sdkAppID, userID, body)
+		})
+	case "blacklist.list":
+		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.profile.ListBlacklist(ctx, sdkAppID, userID, body)
+		})
 	default:
 		s.replyCode(c, f, errcode.AuthUnknownCommand, errcode.Message(errcode.AuthUnknownCommand), nil)
 	}
@@ -455,6 +563,12 @@ func (s *Server) handleC2CCommand(c *Conn, f *Frame, call func(ctx context.Conte
 
 func (s *Server) handleC2CSend(c *Conn, f *Frame) {
 	s.handleC2CCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		type connAwareSender interface {
+			SendFromConn(ctx context.Context, sdkAppID, fromID, connID string, body json.RawMessage) (any, int)
+		}
+		if sender, ok := s.c2c.(connAwareSender); ok {
+			return sender.SendFromConn(ctx, sdkAppID, userID, c.ID, body)
+		}
 		return s.c2c.Send(ctx, sdkAppID, userID, body)
 	})
 }
@@ -477,6 +591,96 @@ func (s *Server) handleC2CRead(c *Conn, f *Frame) {
 	})
 }
 
+func (s *Server) handleConvCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.conv == nil {
+		s.replyCode(c, f, errcode.Internal, "conversation not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handleConvList(c *Conn, f *Frame) {
+	s.handleConvCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.conv.List(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleConvPin(c *Conn, f *Frame) {
+	s.handleConvCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.conv.Pin(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleConvMute(c *Conn, f *Frame) {
+	s.handleConvCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.conv.Mute(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleConvDelete(c *Conn, f *Frame) {
+	s.handleConvCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.conv.Delete(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleConvRead(c *Conn, f *Frame) {
+	s.handleConvCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.conv.Read(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleSyncPull(c *Conn, f *Frame) {
+	s.handleConvCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		return s.conv.SyncPull(ctx, sdkAppID, userID, body)
+	})
+}
+
+func (s *Server) handleMediaCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.media == nil {
+		s.replyCode(c, f, errcode.Internal, "media not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handleProfileCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.profile == nil {
+		s.replyCode(c, f, errcode.Internal, "profile not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
 func (s *Server) replyCode(c *Conn, req *Frame, code int, msg string, body any) {
 	sess := c.Session()
 	resp, err := Response(req, sess.SDKAppID, sess.UserID, code, msg, body)
@@ -495,6 +699,11 @@ func (s *Server) replyCode(c *Conn, req *Frame, code int, msg string, body any) 
 // PushToUser 实现 c2c.Pusher：向指定租户与用户在本机的全部已登录连接投递下行推送帧。
 // 返回成功入队的连接数；本方法严格非阻塞。
 func (s *Server) PushToUser(sdkAppID, userID, cmd, pushID string, body any) int {
+	return s.PushToUserExcept(sdkAppID, userID, "", cmd, pushID, body)
+}
+
+// PushToUserExcept 向指定用户在排除 excludeConnID 后的其余本机连接投递下行推送帧（用于发送方多端回显）。
+func (s *Server) PushToUserExcept(sdkAppID, userID, excludeConnID, cmd, pushID string, body any) int {
 	frame, err := Push(cmd, sdkAppID, userID, pushID, body)
 	if err != nil {
 		s.log.Error("build push failed", "sdk_app_id", sdkAppID, "user", userID, "cmd", cmd, "err", err)
@@ -508,11 +717,23 @@ func (s *Server) PushToUser(sdkAppID, userID, cmd, pushID string, body any) int 
 	conns := s.hub.FindByUser(sdkAppID, userID)
 	n := 0
 	for _, c := range conns {
+		if excludeConnID != "" && c.ID == excludeConnID {
+			continue
+		}
 		if c.Send(data) {
 			n++
 		}
 	}
 	return n
+}
+
+// KickUser 踢掉指定租户下目标用户在本机的全部在线连接（供 Admin 账号失效吊销调用）。
+func (s *Server) KickUser(sdkAppID, userID, reason string) int {
+	conns := s.hub.FindByUser(sdkAppID, userID)
+	for _, c := range conns {
+		s.kickConn(c, reason)
+	}
+	return len(conns)
 }
 
 // WatchHeartbeat 定期巡检本机所有连接的心跳活跃时间，超时连接将被主动关闭并触发清理；

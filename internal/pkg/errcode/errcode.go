@@ -7,24 +7,42 @@ const (
 	OK = 0
 
 	// 鉴权 / 登录 1000–1099
-	AuthInvalidSig     = 1001 // UserSig 签名无效或格式错误
-	AuthExpired        = 1002 // UserSig 已过期
-	AuthUnauthorized   = 1003 // 连接未完成登录即发起业务请求
-	AuthAlreadyLogin   = 1004 // 当前连接已完成登录，禁止重复登录或切换账号
-	AuthInvalidParam   = 1005 // 鉴权参数缺失或非法
-	AuthKicked         = 1006 // 连接已被同账号其他端踢下线
-	AuthUnknownCommand = 1007 // 未识别的协议命令
+	AuthInvalidSig         = 1001 // UserSig 签名无效或格式错误
+	AuthExpired            = 1002 // UserSig 已过期
+	AuthUnauthorized       = 1003 // 连接未完成登录即发起业务请求
+	AuthAlreadyLogin       = 1004 // 当前连接已完成登录，禁止重复登录或切换账号
+	AuthInvalidParam       = 1005 // 鉴权参数缺失或非法
+	AuthKicked             = 1006 // 连接已被同账号其他端踢下线
+	AuthUnknownCommand     = 1007 // 未识别的协议命令
+	AuthAccountInvalidated = 1008 // 账号登录态已失效或被封禁
 
 	// 限流 / 过载 1100–1199
 	RateLimited = 1100 // 请求触发限流
 
 	// 单聊 2000–2099
-	C2CInvalidParam  = 2001 // 单聊请求参数缺失、格式错误或超限
-	C2CSendFailed    = 2002 // 单聊消息持久化失败
-	C2CNotSupported  = 2003 // 当前切片不支持的消息类型
-	C2CMsgNotFound   = 2004 // 目标消息不存在或不属于当前会话参与方
-	C2CRevokeExpired = 2005 // 撤回超过允许时限
-	C2CRevokeDenied  = 2006 // 非消息发送方，无权撤回
+	C2CInvalidParam     = 2001 // 单聊请求参数缺失、格式错误或超限
+	C2CSendFailed       = 2002 // 单聊消息持久化失败
+	C2CNotSupported     = 2003 // 当前切片不支持的消息类型
+	C2CMsgNotFound      = 2004 // 目标消息不存在或不属于当前会话参与方
+	C2CRevokeExpired    = 2005 // 撤回超过允许时限
+	C2CRevokeDenied     = 2006 // 非消息发送方，无权撤回
+	C2CBlocked          = 2007 // 双方存在黑名单关系，禁止发送单聊消息
+	C2CCallbackRejected = 2008 // 发前回调拒绝发送
+
+	// 关系链 2200–2299
+	RelationInvalidParam   = 2201 // 资料或关系链请求参数非法
+	FriendRequestNotFound  = 2202 // 好友申请不存在或已处理
+	FriendRequestDenied    = 2203 // 无权处理该好友申请
+	RelationSelfNotAllowed = 2204 // 不能对自己执行好友或黑名单操作
+
+	// 会话未读 2300–2399
+	ConvInvalidParam = 2301 // 会话请求参数缺失、格式错误或超限
+	ConvNotFound     = 2302 // 会话不存在或已软删且尚未复活
+
+	// 推送 / 媒体上传 3000–3099
+	MediaInvalidParam   = 3001 // 媒体上传参数非法、MIME 不支持或超大小上限
+	MediaUploadNotFound = 3002 // 媒体上传票据不存在、已过期或无权确认
+	MediaStorageFailed  = 3003 // 媒体存储签名或校验失败
 
 	// 内部错误 9000–9099
 	Internal = 9000 // 服务端内部错误
@@ -49,6 +67,8 @@ func Message(code int) string {
 		return "kicked"
 	case AuthUnknownCommand:
 		return "unknown command"
+	case AuthAccountInvalidated:
+		return "account invalidated"
 	case RateLimited:
 		return "rate limited"
 	case C2CInvalidParam:
@@ -63,6 +83,28 @@ func Message(code int) string {
 		return "c2c revoke window expired"
 	case C2CRevokeDenied:
 		return "c2c revoke denied"
+	case C2CBlocked:
+		return "blocked by blacklist"
+	case C2CCallbackRejected:
+		return "rejected by before-send callback"
+	case RelationInvalidParam:
+		return "invalid relation or profile param"
+	case FriendRequestNotFound:
+		return "friend request not found"
+	case FriendRequestDenied:
+		return "friend request denied"
+	case RelationSelfNotAllowed:
+		return "self relation operation not allowed"
+	case ConvInvalidParam:
+		return "invalid conversation param"
+	case ConvNotFound:
+		return "conversation not found"
+	case MediaInvalidParam:
+		return "invalid media param"
+	case MediaUploadNotFound:
+		return "media upload ticket not found"
+	case MediaStorageFailed:
+		return "media storage failed"
 	case Internal:
 		return "internal error"
 	default:

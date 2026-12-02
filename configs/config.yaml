@@ -46,12 +46,64 @@ c2c:
   idem_ttl: 24h
   # 单聊文本消息最大字节数（默认 8KB）
   max_text_bytes: 8192
+  # 自定义消息 content 最大字节数（默认 8KB）
+  max_custom_bytes: 8192
   # 单次漫游拉取条数上限（服务端夹紧）
   max_roam_count: 100
   # 发送方可撤回的时限窗口
   revoke_window: 2m
-  # Redis 已读游标 TTL（S4 将镜像到 MySQL conversations）
+  # Redis 已读游标 TTL（S4 同步镜像到 MySQL conversations）
   read_cursor_ttl: 720h
+
+conversation:
+  # 单次会话列表拉取条数上限（服务端夹紧）
+  max_list_count: 100
+  # Redis 未读键 TTL（会话未读与总未读，更新时刷新）
+  unread_ttl: 2160h
+  # 撤回接收方尚未读到的消息时是否回退未读计数
+  revoke_unread_rollback: true
+
+media:
+  # S3 兼容对象存储预签名上传配置（支持 MinIO / 腾讯云 COS / 阿里云 OSS / AWS S3）
+  endpoint: "http://127.0.0.1:9000"
+  public_base_url: "http://127.0.0.1:9000/im-media"
+  bucket: "im-media"
+  region: "us-east-1"
+  access_key: "dev_access_key"
+  secret_key: "dev_secret_key"
+  use_path_style: true
+  upload_ttl: 15m
+  ticket_ttl: 1h
+  max_file_bytes: 52428800
+
+admin:
+  # Admin REST 多版本签名密钥：sdk_app_id -> key_id -> secret（生产环境必须替换）
+  secrets:
+    "10001":
+      "k_2026_01": "dev_admin_secret_change_me"
+  max_skew: 5m
+  nonce_ttl: 5m
+
+callback:
+  # 业务后台回调地址（为空时默认不发送外部 HTTP 回调）
+  url: ""
+  secret: "dev_callback_secret_change_me"
+  key_id: "cb_2026_01"
+  events: ["BeforeSendMsg", "AfterSendMsg"]
+  timeout: 2s
+  fail_open: true
+  retry_max: 3
+
+bridge:
+  # 迁移期腾讯云 IM 双轨桥接开关（切换完成退订腾讯 IM 后关闭）
+  enabled: false
+  sdk_app_id: "10001"
+  tencent_sdk_app_id: ""
+  tencent_secret_key: ""
+  tencent_admin_user: "administrator"
+  tencent_api_base_url: "https://console.tim.qq.com"
+  callback_token: ""
+  msg_map_ttl: 168h
 
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）

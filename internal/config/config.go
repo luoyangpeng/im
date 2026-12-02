@@ -21,20 +21,36 @@ const (
 
 	defaultMaxMessageBytes int64 = 64 * 1024
 	defaultMaxTextBytes    int   = 8 * 1024
+	defaultMaxCustomBytes  int   = 8 * 1024
 	defaultMaxRoamCount    int   = 100
 	defaultRevokeWindow          = 2 * time.Minute
 	defaultReadCursorTTL         = 30 * 24 * time.Hour
+	defaultMaxListCount    int   = 100
+	defaultUnreadTTL             = 90 * 24 * time.Hour
+	defaultMediaMaxBytes   int64 = 50 * 1024 * 1024
+	defaultMediaUploadTTL        = 15 * time.Minute
+	defaultMediaTicketTTL        = time.Hour
+	defaultAdminSkew             = 5 * time.Minute
+	defaultAdminNonceTTL         = 5 * time.Minute
+	defaultCallbackTimeout       = 2 * time.Second
+	defaultCallbackRetries       = 3
+	defaultBridgeMsgMapTTL       = 7 * 24 * time.Hour
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	Heartbeat HeartbeatConfig `yaml:"heartbeat"`
-	MySQL     MySQLConfig     `yaml:"mysql"`
-	Redis     RedisConfig     `yaml:"redis"`
-	Auth      AuthConfig      `yaml:"auth"`
-	C2C       C2CConfig       `yaml:"c2c"`
-	Log       LogConfig       `yaml:"log"`
+	Server       ServerConfig       `yaml:"server"`
+	Heartbeat    HeartbeatConfig    `yaml:"heartbeat"`
+	MySQL        MySQLConfig        `yaml:"mysql"`
+	Redis        RedisConfig        `yaml:"redis"`
+	Auth         AuthConfig         `yaml:"auth"`
+	C2C          C2CConfig          `yaml:"c2c"`
+	Conversation ConversationConfig `yaml:"conversation"`
+	Media        MediaConfig        `yaml:"media"`
+	Admin        AdminConfig        `yaml:"admin"`
+	Callback     CallbackConfig     `yaml:"callback"`
+	Bridge       BridgeConfig       `yaml:"bridge"`
+	Log          LogConfig          `yaml:"log"`
 }
 
 // ServerConfig 定义 HTTP/WebSocket 监听、超时与连接安全参数。
@@ -79,11 +95,64 @@ type AuthConfig struct {
 
 // C2CConfig 定义单聊消息幂等、漫游、撤回与已读游标参数。
 type C2CConfig struct {
-	IdemTTL       time.Duration `yaml:"idem_ttl"`        // Redis 幂等键过期时间，默认 24h
-	MaxTextBytes  int           `yaml:"max_text_bytes"`  // 文本消息最大字节数，默认 8KB
-	MaxRoamCount  int           `yaml:"max_roam_count"`  // 单次漫游拉取条数上限，默认 100
-	RevokeWindow  time.Duration `yaml:"revoke_window"`   // 发送方可撤回的时限窗口，默认 2m
-	ReadCursorTTL time.Duration `yaml:"read_cursor_ttl"` // Redis 已读游标 TTL，默认 30d
+	IdemTTL        time.Duration `yaml:"idem_ttl"`         // Redis 幂等键过期时间，默认 24h
+	MaxTextBytes   int           `yaml:"max_text_bytes"`   // 文本消息最大字节数，默认 8KB
+	MaxCustomBytes int           `yaml:"max_custom_bytes"` // 自定义消息内容最大字节数，默认 8KB
+	MaxRoamCount   int           `yaml:"max_roam_count"`   // 单次漫游拉取条数上限，默认 100
+	RevokeWindow   time.Duration `yaml:"revoke_window"`    // 发送方可撤回的时限窗口，默认 2m
+	ReadCursorTTL  time.Duration `yaml:"read_cursor_ttl"`  // Redis 已读游标 TTL，默认 30d
+}
+
+// ConversationConfig 定义会话列表与未读热路径参数。
+type ConversationConfig struct {
+	MaxListCount         int           `yaml:"max_list_count"`         // 单次会话列表拉取条数上限，默认 100
+	UnreadTTL            time.Duration `yaml:"unread_ttl"`             // Redis 未读键 TTL，默认 90d
+	RevokeUnreadRollback bool          `yaml:"revoke_unread_rollback"` // 撤回未读消息时是否回退接收方未读，默认 true
+}
+
+// MediaConfig 定义 S3 兼容对象存储预签名上传参数。
+type MediaConfig struct {
+	Endpoint      string        `yaml:"endpoint"`        // 对象存储 S3 兼容 Endpoint，如 https://cos.ap-guangzhou.myqcloud.com
+	PublicBaseURL string        `yaml:"public_base_url"` // 对外可访问下载域名，为空时回退 endpoint/bucket
+	Bucket        string        `yaml:"bucket"`          // 存储桶名称
+	Region        string        `yaml:"region"`          // 区域，默认 us-east-1
+	AccessKey     string        `yaml:"access_key"`      // S3 AccessKey（生产建议通过环境变量注入）
+	SecretKey     string        `yaml:"secret_key"`      // S3 SecretKey（生产建议通过环境变量注入）
+	UsePathStyle  bool          `yaml:"use_path_style"`  // 是否使用 Path-Style URL（MinIO/本地通常为 true）
+	UploadTTL     time.Duration `yaml:"upload_ttl"`      // 预签名 PUT URL 有效期，默认 15m
+	TicketTTL     time.Duration `yaml:"ticket_ttl"`      // Redis 上传票据 TTL，默认 1h
+	MaxFileBytes  int64         `yaml:"max_file_bytes"`  // 单文件大小上限，默认 50MB
+	AllowedMIMEs  []string      `yaml:"allowed_mimes"`   // 允许的 MIME 白名单；为空使用内置安全白名单
+}
+
+// AdminConfig 定义 Admin REST 鉴权与防重放参数。
+type AdminConfig struct {
+	Secrets  map[string]map[string]string `yaml:"secrets"`   // sdk_app_id -> key_id -> admin_secret
+	MaxSkew  time.Duration                `yaml:"max_skew"`  // 允许的客户端时钟偏差，默认 5m
+	NonceTTL time.Duration                `yaml:"nonce_ttl"` // Nonce 防重放 Redis TTL，默认 5m
+}
+
+// CallbackConfig 定义业务后台事件回调参数（BeforeSendMsg / AfterSendMsg）。
+type CallbackConfig struct {
+	URL      string        `yaml:"url"`       // 业务回调地址；为空表示关闭外部 HTTP 回调
+	Secret   string        `yaml:"secret"`    // 回调 HMAC-SHA256 签名密钥
+	KeyID    string        `yaml:"key_id"`    // 回调密钥版本标识，如 cb_2026_01
+	Events   []string      `yaml:"events"`    // 订阅事件列表，如 ["BeforeSendMsg", "AfterSendMsg"]
+	Timeout  time.Duration `yaml:"timeout"`   // 同步/异步回调 HTTP 超时，默认 2s
+	FailOpen bool          `yaml:"fail_open"` // 发前回调超时/故障时是否放行，默认 true
+	RetryMax int           `yaml:"retry_max"` // 异步回调失败最大重试次数，默认 3
+}
+
+// BridgeConfig 定义迁移期腾讯云 IM ↔ 自建 IM 双轨桥接参数。
+type BridgeConfig struct {
+	Enabled           bool          `yaml:"enabled"`              // 是否启用双轨桥接，默认 false
+	SDKAppID          string        `yaml:"sdk_app_id"`           // 自建 IM 租户 ID
+	TencentSDKAppID   string        `yaml:"tencent_sdk_app_id"`   // 腾讯云 IM SDKAppID
+	TencentSecretKey  string        `yaml:"tencent_secret_key"`   // 腾讯云 IM 密钥（用于签发管理员 UserSig）
+	TencentAdminUser  string        `yaml:"tencent_admin_user"`   // 腾讯云 IM 管理员账号，如 administrator
+	TencentAPIBaseURL string        `yaml:"tencent_api_base_url"` // 腾讯云 REST API 域名，默认 https://console.tim.qq.com
+	CallbackToken     string        `yaml:"callback_token"`       // 校验腾讯云回调请求的 Token（可选）
+	MsgMapTTL         time.Duration `yaml:"msg_map_ttl"`          // 撤回映射 Redis TTL，默认 7d
 }
 
 // LogConfig 定义日志输出配置。
@@ -141,11 +210,41 @@ func Default() *Config {
 			MultiLoginPolicy: MultiLoginKickSamePlatform,
 		},
 		C2C: C2CConfig{
-			IdemTTL:       24 * time.Hour,
-			MaxTextBytes:  defaultMaxTextBytes,
-			MaxRoamCount:  defaultMaxRoamCount,
-			RevokeWindow:  defaultRevokeWindow,
-			ReadCursorTTL: defaultReadCursorTTL,
+			IdemTTL:        24 * time.Hour,
+			MaxTextBytes:   defaultMaxTextBytes,
+			MaxCustomBytes: defaultMaxCustomBytes,
+			MaxRoamCount:   defaultMaxRoamCount,
+			RevokeWindow:   defaultRevokeWindow,
+			ReadCursorTTL:  defaultReadCursorTTL,
+		},
+		Conversation: ConversationConfig{
+			MaxListCount:         defaultMaxListCount,
+			UnreadTTL:            defaultUnreadTTL,
+			RevokeUnreadRollback: true,
+		},
+		Media: MediaConfig{
+			Endpoint:     "http://127.0.0.1:9000",
+			Bucket:       "im-media",
+			Region:       "us-east-1",
+			UsePathStyle: true,
+			UploadTTL:    defaultMediaUploadTTL,
+			TicketTTL:    defaultMediaTicketTTL,
+			MaxFileBytes: defaultMediaMaxBytes,
+		},
+		Admin: AdminConfig{
+			MaxSkew:  defaultAdminSkew,
+			NonceTTL: defaultAdminNonceTTL,
+		},
+		Callback: CallbackConfig{
+			KeyID:    "cb_default",
+			Timeout:  defaultCallbackTimeout,
+			FailOpen: true,
+			RetryMax: defaultCallbackRetries,
+		},
+		Bridge: BridgeConfig{
+			TencentAdminUser:  "administrator",
+			TencentAPIBaseURL: "https://console.tim.qq.com",
+			MsgMapTTL:         defaultBridgeMsgMapTTL,
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -200,6 +299,37 @@ func (c *Config) applyEnv() error {
 	}
 	if v := os.Getenv("IM_LOG_LEVEL"); v != "" {
 		c.Log.Level = v
+	}
+	if v := os.Getenv("IM_MEDIA_ENDPOINT"); v != "" {
+		c.Media.Endpoint = v
+	}
+	if v := os.Getenv("IM_MEDIA_PUBLIC_BASE_URL"); v != "" {
+		c.Media.PublicBaseURL = v
+	}
+	if v := os.Getenv("IM_MEDIA_BUCKET"); v != "" {
+		c.Media.Bucket = v
+	}
+	if v := os.Getenv("IM_MEDIA_ACCESS_KEY"); v != "" {
+		c.Media.AccessKey = v
+	}
+	if v := os.Getenv("IM_MEDIA_SECRET_KEY"); v != "" {
+		c.Media.SecretKey = v
+	}
+	if v := os.Getenv("IM_CALLBACK_URL"); v != "" {
+		c.Callback.URL = v
+	}
+	if v := os.Getenv("IM_CALLBACK_SECRET"); v != "" {
+		c.Callback.Secret = v
+	}
+	if v := os.Getenv("IM_BRIDGE_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid IM_BRIDGE_ENABLED %q", v)
+		}
+		c.Bridge.Enabled = b
+	}
+	if v := os.Getenv("IM_BRIDGE_TENCENT_SECRET_KEY"); v != "" {
+		c.Bridge.TencentSecretKey = v
 	}
 	return nil
 }
@@ -267,6 +397,9 @@ func (c *Config) Validate() error {
 	if c.C2C.MaxTextBytes <= 0 {
 		c.C2C.MaxTextBytes = defaultMaxTextBytes
 	}
+	if c.C2C.MaxCustomBytes <= 0 {
+		c.C2C.MaxCustomBytes = defaultMaxCustomBytes
+	}
 	if c.C2C.MaxRoamCount <= 0 {
 		c.C2C.MaxRoamCount = defaultMaxRoamCount
 	}
@@ -275,6 +408,45 @@ func (c *Config) Validate() error {
 	}
 	if c.C2C.ReadCursorTTL <= 0 {
 		c.C2C.ReadCursorTTL = defaultReadCursorTTL
+	}
+	if c.Conversation.MaxListCount <= 0 {
+		c.Conversation.MaxListCount = defaultMaxListCount
+	}
+	if c.Conversation.UnreadTTL <= 0 {
+		c.Conversation.UnreadTTL = defaultUnreadTTL
+	}
+	if c.Media.Region == "" {
+		c.Media.Region = "us-east-1"
+	}
+	if c.Media.UploadTTL <= 0 {
+		c.Media.UploadTTL = defaultMediaUploadTTL
+	}
+	if c.Media.TicketTTL <= 0 {
+		c.Media.TicketTTL = defaultMediaTicketTTL
+	}
+	if c.Media.MaxFileBytes <= 0 {
+		c.Media.MaxFileBytes = defaultMediaMaxBytes
+	}
+	if c.Admin.MaxSkew <= 0 {
+		c.Admin.MaxSkew = defaultAdminSkew
+	}
+	if c.Admin.NonceTTL <= 0 {
+		c.Admin.NonceTTL = defaultAdminNonceTTL
+	}
+	if c.Callback.Timeout <= 0 {
+		c.Callback.Timeout = defaultCallbackTimeout
+	}
+	if c.Callback.RetryMax < 0 {
+		c.Callback.RetryMax = defaultCallbackRetries
+	}
+	if c.Bridge.TencentAPIBaseURL == "" {
+		c.Bridge.TencentAPIBaseURL = "https://console.tim.qq.com"
+	}
+	if c.Bridge.TencentAdminUser == "" {
+		c.Bridge.TencentAdminUser = "administrator"
+	}
+	if c.Bridge.MsgMapTTL <= 0 {
+		c.Bridge.MsgMapTTL = defaultBridgeMsgMapTTL
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second

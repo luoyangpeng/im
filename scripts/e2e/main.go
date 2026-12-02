@@ -1,29 +1,34 @@
-// e2e 为 S0–S3 切片的端到端验收脚本。
+// e2e 为 S0–S4 切片的端到端验收脚本。
 // 前置依赖：本机已启动 MySQL、Redis 及监听在 127.0.0.1:8080 的 IM 服务。
 // 用法：go run ./scripts/e2e
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"im/internal/admin"
 	"im/internal/auth"
 	"im/internal/pkg/errcode"
 )
 
 const (
-	baseHTTP = "http://127.0.0.1:8080"
-	baseWS   = "ws://127.0.0.1:8080/ws"
-	appID    = "10001"
-	secret   = "dev_secret_change_me"
+	baseHTTP    = "http://127.0.0.1:8080"
+	baseWS      = "ws://127.0.0.1:8080/ws"
+	appID       = "10001"
+	secret      = "dev_secret_change_me"
+	adminSecret = "dev_admin_secret_change_me"
+	adminKeyID  = "k_2026_01"
 )
 
 type frame struct {
@@ -52,7 +57,38 @@ func must(err error) {
 }
 
 func sig(user string) string {
-	return auth.Sign(secret, appID, user, time.Now().Add(2*time.Hour).Unix())
+	now := time.Now().UTC()
+	return auth.SignWithIssuedAt(secret, appID, user, now.Unix(), now.Add(2*time.Hour).Unix())
+}
+
+func adminRequest(method, path string, body any) (int, map[string]any) {
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		must(err)
+	}
+	u, err := url.Parse(baseHTTP + path)
+	must(err)
+	req, err := http.NewRequest(method, u.String(), bytes.NewReader(raw))
+	must(err)
+	ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	nonce := uuid.NewString()
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-SDK-App-Id", appID)
+	req.Header.Set("X-Admin-User", "administrator")
+	req.Header.Set("X-Timestamp", ts)
+	req.Header.Set("X-Nonce", nonce)
+	req.Header.Set("X-Key-Id", adminKeyID)
+	req.Header.Set("X-Admin-Sig", admin.SignRequest(adminSecret, method, u.Path, u.RawQuery, appID, "administrator", ts, nonce, raw))
+	resp, err := http.DefaultClient.Do(req)
+	must(err)
+	defer resp.Body.Close()
+	respBytes, err := io.ReadAll(resp.Body)
+	must(err)
+	var out map[string]any
+	must(json.Unmarshal(respBytes, &out))
+	return resp.StatusCode, out
 }
 
 func dial() *websocket.Conn {
@@ -216,6 +252,8 @@ func main() {
 	send(a2, frame{Cmd: "c2c.send", ReqID: reqID, Body: sendBody})
 
 	push := readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
 	ack := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == reqID })
 	if ack.codeVal() != errcode.OK {
 		panic(fmt.Sprintf("send failed: %d %s", ack.codeVal(), ack.Msg))
@@ -275,11 +313,14 @@ func main() {
 	})
 	reqID3 := uuid.NewString()
 	send(b, frame{Cmd: "c2c.send", ReqID: reqID3, Body: sendBody2})
+	// 发送方先收到 push.conv.update，再收到 c2c.send ack；readUntil 会丢弃中间帧，须按到达顺序读取。
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
 	ack3 := readUntil(b, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == reqID3 })
 	if ack3.codeVal() != errcode.OK {
 		panic(fmt.Sprintf("B->A failed: %d %s", ack3.codeVal(), ack3.Msg))
 	}
 	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
 	fmt.Println("[ok] S2: B->A text")
 
 	// S3: 漫游拉取应包含双方互发消息，且顺序按 older 降序
@@ -318,6 +359,8 @@ func main() {
 	revokeBody, _ := json.Marshal(map[string]any{"msg_id": resp1.MsgID})
 	send(a2, frame{Cmd: "c2c.revoke", ReqID: revokeReqID, Body: revokeBody})
 	revokePush := readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.revoke" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
 	revokeAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.revoke" && f.ReqID == revokeReqID })
 	if revokeAck.codeVal() != errcode.OK {
 		panic(fmt.Sprintf("revoke failed: %d %s", revokeAck.codeVal(), revokeAck.Msg))
@@ -363,6 +406,8 @@ func main() {
 	})
 	send(b, frame{Cmd: "c2c.read", ReqID: readReqID, Body: readBody})
 	readPush := readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.read" })
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
 	readAck := readUntil(b, func(f frame) bool { return f.Cmd == "c2c.read" && f.ReqID == readReqID })
 	if readAck.codeVal() != errcode.OK {
 		panic(fmt.Sprintf("read failed: %d %s", readAck.codeVal(), readAck.Msg))
@@ -376,6 +421,300 @@ func main() {
 		panic(fmt.Sprintf("read push mismatch: %+v", readPushBody))
 	}
 	fmt.Println("[ok] S3: c2c.read + push.c2c.read")
+
+	// S4: 发送新消息后 B 会话列表未读应为 1
+	s4ClientMsgID := "c_" + uuid.NewString()
+	s4SendBody, _ := json.Marshal(map[string]any{
+		"to":            "u_b",
+		"type":          1,
+		"content":       map[string]any{"text": "s4-unread"},
+		"client_msg_id": s4ClientMsgID,
+	})
+	s4SendReqID := uuid.NewString()
+	send(a2, frame{Cmd: "c2c.send", ReqID: s4SendReqID, Body: s4SendBody})
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	s4SendAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == s4SendReqID })
+	if s4SendAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("s4 send failed: %d", s4SendAck.codeVal()))
+	}
+	var s4SendResp struct {
+		MsgID  string `json:"msg_id"`
+		MsgSeq int64  `json:"msg_seq"`
+	}
+	must(json.Unmarshal(s4SendAck.Body, &s4SendResp))
+
+	listReqID := uuid.NewString()
+	listBody, _ := json.Marshal(map[string]any{"limit": 20})
+	send(b, frame{Cmd: "conv.list", ReqID: listReqID, Body: listBody})
+	listAck := readUntil(b, func(f frame) bool { return f.Cmd == "conv.list" && f.ReqID == listReqID })
+	if listAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("conv.list failed: %d %s", listAck.codeVal(), listAck.Msg))
+	}
+	var listResp struct {
+		Conversations []struct {
+			ConvID string `json:"conv_id"`
+			Unread int64  `json:"unread"`
+			Pinned bool   `json:"pinned"`
+			Muted  bool   `json:"muted"`
+		} `json:"conversations"`
+		UnreadTotal int64 `json:"unread_total"`
+	}
+	must(json.Unmarshal(listAck.Body, &listResp))
+	found := false
+	for _, c := range listResp.Conversations {
+		if c.ConvID == "c2c:u_a:u_b" {
+			found = true
+			if c.Unread < 1 {
+				panic(fmt.Sprintf("expected unread>=1, got %d", c.Unread))
+			}
+		}
+	}
+	if !found || listResp.UnreadTotal < 1 {
+		panic(fmt.Sprintf("conv.list missing c2c:u_a:u_b or unread_total: %+v", listResp))
+	}
+	fmt.Println("[ok] S4: conv.list unread after send")
+
+	// S4: pin / mute
+	pinReqID := uuid.NewString()
+	pinBody, _ := json.Marshal(map[string]any{"conv_id": "c2c:u_a:u_b", "enabled": true})
+	send(b, frame{Cmd: "conv.pin", ReqID: pinReqID, Body: pinBody})
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	pinAck := readUntil(b, func(f frame) bool { return f.Cmd == "conv.pin" && f.ReqID == pinReqID })
+	if pinAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("conv.pin failed: %d", pinAck.codeVal()))
+	}
+	muteReqID := uuid.NewString()
+	muteBody, _ := json.Marshal(map[string]any{"conv_id": "c2c:u_a:u_b", "enabled": true})
+	send(b, frame{Cmd: "conv.mute", ReqID: muteReqID, Body: muteBody})
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	muteAck := readUntil(b, func(f frame) bool { return f.Cmd == "conv.mute" && f.ReqID == muteReqID })
+	if muteAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("conv.mute failed: %d", muteAck.codeVal()))
+	}
+	fmt.Println("[ok] S4: conv.pin + conv.mute")
+
+	// S4: c2c.read 清零未读并下行 push.conv.update
+	s4ReadReqID := uuid.NewString()
+	s4ReadBody, _ := json.Marshal(map[string]any{
+		"peer":     "u_a",
+		"read_seq": s4SendResp.MsgSeq,
+	})
+	send(b, frame{Cmd: "c2c.read", ReqID: s4ReadReqID, Body: s4ReadBody})
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.read" })
+	convUpdate := readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	s4ReadAck := readUntil(b, func(f frame) bool { return f.Cmd == "c2c.read" && f.ReqID == s4ReadReqID })
+	if s4ReadAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("s4 c2c.read failed: %d", s4ReadAck.codeVal()))
+	}
+	var convUpdateBody struct {
+		ConvID string `json:"conv_id"`
+		Unread int64  `json:"unread"`
+		Reason string `json:"reason"`
+	}
+	must(json.Unmarshal(convUpdate.Body, &convUpdateBody))
+	if convUpdateBody.ConvID != "c2c:u_a:u_b" || convUpdateBody.Unread != 0 || convUpdateBody.Reason != "read" {
+		panic(fmt.Sprintf("unexpected push.conv.update after read: %+v", convUpdateBody))
+	}
+
+	listReqID2 := uuid.NewString()
+	send(b, frame{Cmd: "conv.list", ReqID: listReqID2, Body: listBody})
+	listAck2 := readUntil(b, func(f frame) bool { return f.Cmd == "conv.list" && f.ReqID == listReqID2 })
+	if listAck2.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("conv.list after read failed: %d", listAck2.codeVal()))
+	}
+	must(json.Unmarshal(listAck2.Body, &listResp))
+	for _, c := range listResp.Conversations {
+		if c.ConvID == "c2c:u_a:u_b" && (c.Unread != 0 || !c.Pinned || !c.Muted) {
+			panic(fmt.Sprintf("after read expect unread=0 pinned muted: %+v", c))
+		}
+	}
+	fmt.Println("[ok] S4: c2c.read clears unread + push.conv.update")
+
+	// S4: delete 后列表不可见
+	delReqID := uuid.NewString()
+	delBody, _ := json.Marshal(map[string]any{"conv_id": "c2c:u_a:u_b"})
+	send(b, frame{Cmd: "conv.delete", ReqID: delReqID, Body: delBody})
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	delAck := readUntil(b, func(f frame) bool { return f.Cmd == "conv.delete" && f.ReqID == delReqID })
+	if delAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("conv.delete failed: %d", delAck.codeVal()))
+	}
+	listReqID3 := uuid.NewString()
+	send(b, frame{Cmd: "conv.list", ReqID: listReqID3, Body: listBody})
+	listAck3 := readUntil(b, func(f frame) bool { return f.Cmd == "conv.list" && f.ReqID == listReqID3 })
+	if listAck3.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("conv.list after delete failed: %d", listAck3.codeVal()))
+	}
+	must(json.Unmarshal(listAck3.Body, &listResp))
+	for _, c := range listResp.Conversations {
+		if c.ConvID == "c2c:u_a:u_b" {
+			panic("deleted conversation still visible in list")
+		}
+	}
+	fmt.Println("[ok] S4: conv.delete hides from list")
+
+	// S5: media.prepare -> media.finish -> 发送图片与自定义消息
+	prepReqID := uuid.NewString()
+	prepBody, _ := json.Marshal(map[string]any{
+		"media_type": "image",
+		"filename":   "demo.png",
+		"mime":       "image/png",
+		"size":       1024,
+	})
+	send(a2, frame{Cmd: "media.prepare", ReqID: prepReqID, Body: prepBody})
+	prepAck := readUntil(a2, func(f frame) bool { return f.Cmd == "media.prepare" && f.ReqID == prepReqID })
+	if prepAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("media.prepare failed: %d %s", prepAck.codeVal(), prepAck.Msg))
+	}
+	var prepResp struct {
+		ObjectKey string `json:"object_key"`
+		UploadURL string `json:"upload_url"`
+	}
+	must(json.Unmarshal(prepAck.Body, &prepResp))
+	if prepResp.ObjectKey == "" || prepResp.UploadURL == "" {
+		panic("media.prepare missing object_key or upload_url")
+	}
+
+	finReqID := uuid.NewString()
+	finBody, _ := json.Marshal(map[string]any{"object_key": prepResp.ObjectKey, "width": 640, "height": 480})
+	send(a2, frame{Cmd: "media.finish", ReqID: finReqID, Body: finBody})
+	finAck := readUntil(a2, func(f frame) bool { return f.Cmd == "media.finish" && f.ReqID == finReqID })
+	if finAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("media.finish failed: %d %s", finAck.codeVal(), finAck.Msg))
+	}
+	var finResp struct {
+		URL string `json:"url"`
+	}
+	must(json.Unmarshal(finAck.Body, &finResp))
+
+	imgReqID := uuid.NewString()
+	imgBody, _ := json.Marshal(map[string]any{
+		"to":            "u_b",
+		"type":          2,
+		"content":       map[string]any{"url": finResp.URL, "object_key": prepResp.ObjectKey, "width": 640, "height": 480},
+		"client_msg_id": "c_img_" + uuid.NewString(),
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: imgReqID, Body: imgBody})
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	imgAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == imgReqID })
+	if imgAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("image send failed: %d %s", imgAck.codeVal(), imgAck.Msg))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+
+	cusReqID := uuid.NewString()
+	cusBody, _ := json.Marshal(map[string]any{
+		"to":            "u_b",
+		"type":          8,
+		"content":       map[string]any{"biz_type": "order_card", "desc": "订单卡片", "order_id": "ord_1"},
+		"client_msg_id": "c_cus_" + uuid.NewString(),
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: cusReqID, Body: cusBody})
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	cusAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == cusReqID })
+	if cusAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("custom send failed: %d %s", cusAck.codeVal(), cusAck.Msg))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	fmt.Println("[ok] S5: media.prepare/finish + image/custom c2c.send")
+
+	// sync.pull 增量会话同步
+	syncReqID := uuid.NewString()
+	send(b, frame{Cmd: "sync.pull", ReqID: syncReqID, Body: json.RawMessage(`{"limit":20}`)})
+	syncAck := readUntil(b, func(f frame) bool { return f.Cmd == "sync.pull" && f.ReqID == syncReqID })
+	if syncAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("sync.pull failed: %d %s", syncAck.codeVal(), syncAck.Msg))
+	}
+	fmt.Println("[ok] sync.pull: incremental conversation sync")
+
+	// S7: Admin REST 导入账号、代发单聊、查询历史
+	st, out := adminRequest(http.MethodPost, "/v1/admin/accounts/import", map[string]any{"user_ids": []string{"u_a", "u_b"}})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("admin import failed: status=%d body=%v", st, out))
+	}
+	st, out = adminRequest(http.MethodPost, "/v1/admin/messages/c2c", map[string]any{
+		"from":    "u_a",
+		"to":      "u_b",
+		"type":    1,
+		"content": map[string]any{"text": "from-admin"},
+	})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("admin send c2c failed: status=%d body=%v", st, out))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.conv.update" })
+	st, out = adminRequest(http.MethodGet, "/v1/admin/messages/c2c?from_id=u_a&to_id=u_b&start_seq=0&limit=10", nil)
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("admin query c2c failed: status=%d body=%v", st, out))
+	}
+	fmt.Println("[ok] S7: Admin REST import / send / history")
+
+	// S8: 资料、双向好友与黑名单拦截
+	profSetReqID := uuid.NewString()
+	send(a2, frame{Cmd: "profile.set", ReqID: profSetReqID, Body: json.RawMessage(`{"nick":"Alice","gender":2}`)})
+	profSetAck := readUntil(a2, func(f frame) bool { return f.Cmd == "profile.set" && f.ReqID == profSetReqID })
+	if profSetAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("profile.set failed: %d", profSetAck.codeVal()))
+	}
+	profGetReqID := uuid.NewString()
+	send(b, frame{Cmd: "profile.get", ReqID: profGetReqID, Body: json.RawMessage(`{"user_ids":["u_a"]}`)})
+	profGetAck := readUntil(b, func(f frame) bool { return f.Cmd == "profile.get" && f.ReqID == profGetReqID })
+	if profGetAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("profile.get failed: %d", profGetAck.codeVal()))
+	}
+
+	// 好友申请 + 同意 + 列表 + 删除
+	frReqID := uuid.NewString()
+	send(a2, frame{Cmd: "friend.add", ReqID: frReqID, Body: json.RawMessage(`{"to_user_id":"u_b","message":"hello"}`)})
+	frAck := readUntil(a2, func(f frame) bool { return f.Cmd == "friend.add" && f.ReqID == frReqID })
+	if frAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("friend.add failed: %d", frAck.codeVal()))
+	}
+	var frResp struct {
+		RequestID string `json:"request_id"`
+	}
+	must(json.Unmarshal(frAck.Body, &frResp))
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.friend.request" })
+
+	accReqID := uuid.NewString()
+	accBody, _ := json.Marshal(map[string]any{"request_id": frResp.RequestID, "action": "accept"})
+	send(b, frame{Cmd: "friend.response", ReqID: accReqID, Body: accBody})
+	accAck := readUntil(b, func(f frame) bool { return f.Cmd == "friend.response" && f.ReqID == accReqID })
+	if accAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("friend.response accept failed: %d", accAck.codeVal()))
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.friend.added" })
+
+	// 拉黑后发消息应返回 2007，移出后恢复
+	blkAddID := uuid.NewString()
+	send(b, frame{Cmd: "blacklist.add", ReqID: blkAddID, Body: json.RawMessage(`{"peer_id":"u_a"}`)})
+	blkAddAck := readUntil(b, func(f frame) bool { return f.Cmd == "blacklist.add" && f.ReqID == blkAddID })
+	if blkAddAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("blacklist.add failed: %d", blkAddAck.codeVal()))
+	}
+	blockedSendID := uuid.NewString()
+	blockedSendBody, _ := json.Marshal(map[string]any{
+		"to":            "u_b",
+		"type":          1,
+		"content":       map[string]any{"text": "should be blocked"},
+		"client_msg_id": "c_blk_" + uuid.NewString(),
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: blockedSendID, Body: blockedSendBody})
+	blockedAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == blockedSendID })
+	if blockedAck.codeVal() != errcode.C2CBlocked {
+		panic(fmt.Sprintf("expected blocked(%d), got %d", errcode.C2CBlocked, blockedAck.codeVal()))
+	}
+	blkRemID := uuid.NewString()
+	send(b, frame{Cmd: "blacklist.remove", ReqID: blkRemID, Body: json.RawMessage(`{"peer_id":"u_a"}`)})
+	blkRemAck := readUntil(b, func(f frame) bool { return f.Cmd == "blacklist.remove" && f.ReqID == blkRemID })
+	if blkRemAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("blacklist.remove failed: %d", blkRemAck.codeVal()))
+	}
+	fmt.Println("[ok] S8: profile / friend / blacklist intercept")
 
 	// S1: 主动登出
 	logoutReqID := uuid.NewString()

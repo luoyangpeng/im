@@ -1,0 +1,13 @@
+{
+  "name": "@selfhosted-im/ts-core",
+  "version": "1.0.0",
+  "description": "自建 IM Web 与微信小程序共享 TypeScript 协议内核与 Provider 适配层",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0"
+  }
+}

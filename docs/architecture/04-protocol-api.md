@@ -168,6 +168,27 @@
 | 2004 | 消息不存在 |
 | 2005 | 撤回超过时限 |
 | 2006 | 无权撤回（非发送方） |
+| 2007 | 被对方或己方拉黑，禁止发送单聊消息 |
+| 2008 | 发前回调（BeforeSendMsg）拒绝发送 |
+
+鉴权补充：`1008` 表示账号登录态已失效或被封禁（命中 `auth:invalid_before` 或账号状态非 `active`）。
+
+关系链错误码（2200–2299）：
+
+| 码 | 含义 |
+| --- | --- |
+| 2201 | 资料或关系链参数非法 |
+| 2202 | 好友申请不存在或已处理 |
+| 2203 | 无权处理该好友申请 |
+| 2204 | 关系目标非法（如不能添加/拉黑自己） |
+
+媒体上传错误码（3000–3099）：
+
+| 码 | 含义 |
+| --- | --- |
+| 3001 | 媒体上传参数非法（不支持的 MIME、后缀或超大小上限） |
+| 3002 | 媒体上传会话不存在或已过期 |
+| 3003 | 媒体对象存储服务不可用 |
 
 ### 2.3 群聊
 
@@ -195,15 +216,132 @@
 | `friend.response` | 同意 / 拒绝好友申请 |
 | `blacklist.add` / `blacklist.remove` / `blacklist.list` | 黑名单 |
 
+#### `profile.get` / `profile.set`
+
+```json
+// profile.get req: { "user_ids": ["u_1001", "u_1002"] }
+// profile.get resp: { "profiles": [ { "user_id": "u_1001", "nick": "Alice", "avatar": "https://...", "gender": 1, "signature": "", "custom": {}, "updated_at": "..." } ] }
+// profile.set req: { "nick": "Alice", "avatar": "https://...", "gender": 1, "signature": "hi", "custom": {"level": 3} }
+```
+
+#### `friend.*` 与 `blacklist.*`
+
+```json
+// friend.add req: { "to_user_id": "u_1002", "message": "你好", "remark": "老王" }
+// friend.response req: { "request_id": "fr_...", "action": "accept|reject", "remark": "" }
+// friend.delete req: { "peer_id": "u_1002" }
+// friend.list req: { "limit": 50, "cursor": "" }
+// friend.application.list req: { "status": "pending|all", "limit": 50 }
+// blacklist.add / blacklist.remove req: { "peer_id": "u_1002" }
+// blacklist.list req: { "limit": 50, "cursor": "" }
+```
+
 ### 2.5 会话与增量同步
 
 | cmd | 说明 |
 | --- | --- |
-| `sync.pull` | 登录后或断网重连增量同步（按 `sync_cursor` 拉取有变更的会话摘要、撤回/已读等系统事件，客户端再按会话 `last_msg_seq` 差值调用 `c2c.roam`/`group.roam` 补齐空洞） |
-| `conv.list` | 会话列表（全量分页） |
-| `conv.pin` / `conv.mute` / `conv.delete` | 置顶 / 免打扰 / 删除 |
+| `sync.pull` | 登录后或断网重连增量同步（按 `updated_after` 游标拉取变更会话列表与总未读，客户端对比本地 `last_msg_seq` 后调用 `c2c.roam(direction="newer")` 补齐消息空洞） |
+| `conv.list` | 会话列表（游标分页；排除已软删会话） |
+| `conv.pin` / `conv.mute` / `conv.delete` | 置顶 / 免打扰 / 软删 |
 | `conv.read` | 通用会话清未读（适用于群聊或显式标记会话已读；单聊优先使用 `c2c.read` 同步已读游标） |
 | `push.conv.update` | 会话序、摘要或未读变更（同步用户多端） |
+
+#### `sync.pull` 请求 / 响应
+
+```json
+// req body
+{
+  "updated_after": "2026-05-01T12:00:00.000000Z",
+  "limit": 100
+}
+
+// resp body
+{
+  "conversations": [],
+  "server_time": "2026-05-01T12:05:00.000000Z",
+  "next_updated_after": "2026-05-01T12:04:59.000000Z",
+  "has_more": false,
+  "unread_total": 5
+}
+```
+
+错误码（2300–2399）：
+
+| 码 | 含义 |
+| --- | --- |
+| `2301` | 会话请求参数非法 |
+| `2302` | 会话不存在（或已软删且尚未被新消息复活） |
+
+#### `conv.list` 请求 / 响应
+
+```json
+// req body
+{
+  "limit": 20,
+  "cursor": ""
+}
+
+// resp body
+{
+  "conversations": [
+    {
+      "conv_id": "c2c:u_a:u_b",
+      "conv_type": "c2c",
+      "peer_id": "u_b",
+      "last_msg_id": "m_...",
+      "last_msg_seq": 12,
+      "last_msg_summary": { "msg_type": 1, "text": "hello", "from_id": "u_a", "status": "normal" },
+      "last_time": "2026-03-01T12:00:00.000000Z",
+      "self_read_seq": 10,
+      "peer_read_seq": 12,
+      "unread": 2,
+      "pinned": false,
+      "muted": false,
+      "updated_at": "2026-03-01T12:00:00.000000Z"
+    }
+  ],
+  "next_cursor": "base64url...",
+  "has_more": true,
+  "unread_total": 5
+}
+```
+
+排序：`pinned DESC, last_time DESC, conv_id DESC`。`limit` 默认 20，服务端夹紧上限（默认 100）。`cursor` / `next_cursor` 为不透明游标；首页传空。热路径 `unread` / `unread_total` 以 Redis 为准。
+
+#### `conv.pin` / `conv.mute` / `conv.delete` / `conv.read`
+
+```json
+// conv.pin / conv.mute
+{ "conv_id": "c2c:u_a:u_b", "enabled": true }
+
+// conv.delete / conv.read
+{ "conv_id": "c2c:u_a:u_b" }
+```
+
+- `conv.delete`：软删（写 `deleted_at`）并清零该会话未读；列表不可见，直至新消息 upsert 复活。
+- `conv.read`：仅清零指定会话 Redis/MySQL 未读镜像，**不**推进 `self_read_seq`。
+- 成功响应 body 返回更新后的会话摘要（字段同 `conv.list` 单项，可省略部分只读字段）。
+
+#### `push.conv.update`
+
+```json
+{
+  "conv_id": "c2c:u_a:u_b",
+  "conv_type": "c2c",
+  "peer_id": "u_b",
+  "last_msg_id": "m_...",
+  "last_msg_seq": 12,
+  "last_msg_summary": { "msg_type": 1, "text": "hello", "from_id": "u_a", "status": "normal" },
+  "last_time": "2026-03-01T12:00:00.000000Z",
+  "self_read_seq": 10,
+  "peer_read_seq": 12,
+  "unread": 2,
+  "pinned": false,
+  "muted": false,
+  "unread_total": 5,
+  "reason": "msg|read|revoke|pin|mute|delete|conv_read"
+}
+```
 
 ### 2.6 音视频信令
 
@@ -219,8 +357,23 @@
 
 | cmd | 说明 |
 | --- | --- |
-| `media.prepare` | 申请预签名上传 URL、object_key |
-| `media.finish` | 确认上传完成，返回可下载 URL |
+| `media.prepare` | 申请预签名上传 URL、object_key 与上传令牌 |
+| `media.finish` | 确认上传完成，返回可下载 URL 与文件元数据 |
+
+```json
+// media.prepare req: { "media_type": "image|sound|video|file", "filename": "a.jpg", "mime": "image/jpeg", "size": 102400 }
+// media.prepare resp: { "object_key": "media/10001/2026/05/01/obj_xxx.jpg", "upload_url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/jpeg" }, "expires_at": "..." }
+// media.finish req: { "object_key": "media/10001/2026/05/01/obj_xxx.jpg", "size": 102400, "width": 800, "height": 600, "duration": 0, "sha256": "" }
+// media.finish resp: { "object_key": "media/10001/2026/05/01/obj_xxx.jpg", "url": "https://...", "mime": "image/jpeg", "size": 102400 }
+```
+
+### 4.7 迁移期双轨桥接入口（可选）
+
+| Method | Path | 说明 |
+| --- | --- | --- |
+| POST | `/v1/bridge/tencent/callback` | 接收腾讯云 IM 发后回调（`C2C.CallbackAfterSendMsg` / 撤回），按灰度路由防环转发至自建 IM |
+| PUT | `/v1/admin/bridge/routes` | 批量设置/移除已切入自建 IM 的用户路由集合（灰度开关联动） |
+| GET | `/v1/admin/bridge/routes/{user_id}` | 查询指定用户当前路由归属（`self` / `tencent`） |
 
 ### 2.8 智能客服 Desk（用户端）
 
