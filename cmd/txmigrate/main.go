@@ -320,7 +320,7 @@ func migrateRelations(ctx context.Context, logger *slog.Logger, tx *tencentim.Cl
 
 func upsertFriendOneWay(ctx context.Context, db *sql.DB, sdkAppID, userID, peerID, remark string, now time.Time) error {
 	_, err := db.ExecContext(ctx, `
-INSERT INTO relations (sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at)
+INSERT INTO im_relations (sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at)
 VALUES (?, ?, ?, 'friend', ?, 'normal', ?, ?)
 ON DUPLICATE KEY UPDATE
 	remark = VALUES(remark),
@@ -611,7 +611,7 @@ func buildMigratedClientMsgID(rec txHistoryRecord) string {
 func queryConvMaxSeq(ctx context.Context, db *sql.DB, sdkAppID, convKey string) (int64, error) {
 	var maxSeq sql.NullInt64
 	err := db.QueryRowContext(ctx, `
-SELECT MAX(msg_seq) FROM c2c_messages
+SELECT MAX(msg_seq) FROM im_c2c_messages
 WHERE sdk_app_id = ? AND conv_key = ?`, sdkAppID, convKey).Scan(&maxSeq)
 	if err != nil {
 		return 0, fmt.Errorf("query max seq: %w", err)

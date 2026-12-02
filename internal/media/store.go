@@ -55,14 +55,26 @@ func (s *Store) SaveTicket(ctx context.Context, ticket UploadTicket, ttl time.Du
 	return nil
 }
 
+// consumeTicketScript 兼容 Redis < 6.2（无 GETDEL）的原子读删脚本。
+var consumeTicketScript = redis.NewScript(`
+local v = redis.call("GET", KEYS[1])
+if v then
+  redis.call("DEL", KEYS[1])
+end
+return v
+`)
+
 // ConsumeTicket 原子读取并消费上传票据；不存在或已过期时返回 (nil, nil)。
 func (s *Store) ConsumeTicket(ctx context.Context, sdkAppID, objectKey string) (*UploadTicket, error) {
-	val, err := s.rdb.GetDel(ctx, ticketKey(sdkAppID, objectKey)).Result()
+	val, err := consumeTicketScript.Run(ctx, s.rdb, []string{ticketKey(sdkAppID, objectKey)}).Text()
 	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("redis getdel upload ticket: %w", err)
+		return nil, fmt.Errorf("redis consume upload ticket: %w", err)
+	}
+	if val == "" {
+		return nil, nil
 	}
 	var ticket UploadTicket
 	if err := json.Unmarshal([]byte(val), &ticket); err != nil {

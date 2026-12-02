@@ -62,7 +62,7 @@ return next
 `)
 )
 
-// Message 表示持久化在 MySQL c2c_messages 表中的单聊消息实体。
+// Message 表示持久化在 MySQL im_c2c_messages 表中的单聊消息实体。
 type Message struct {
 	SDKAppID    string         `json:"sdk_app_id"`
 	MsgID       string         `json:"msg_id"`
@@ -134,7 +134,7 @@ func (s *Store) NextSeq(ctx context.Context, sdkAppID, convKey string) (int64, e
 func (s *Store) maxSeqFromMySQL(ctx context.Context, sdkAppID, convKey string) (int64, error) {
 	var maxSeq int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(msg_seq), 0) FROM c2c_messages WHERE sdk_app_id = ? AND conv_key = ?`,
+		`SELECT COALESCE(MAX(msg_seq), 0) FROM im_c2c_messages WHERE sdk_app_id = ? AND conv_key = ?`,
 		sdkAppID, convKey,
 	).Scan(&maxSeq)
 	if err != nil {
@@ -143,7 +143,7 @@ func (s *Store) maxSeqFromMySQL(ctx context.Context, sdkAppID, convKey string) (
 	return maxSeq, nil
 }
 
-// Insert 将单聊消息写入 MySQL c2c_messages 表。
+// Insert 将单聊消息写入 MySQL im_c2c_messages 表。
 // 当触发唯一约束冲突（MySQL 错误码 1062）时，包装返回 ErrDuplicateKey。
 func (s *Store) Insert(ctx context.Context, msg *Message) error {
 	contentJSON, err := json.Marshal(msg.Content)
@@ -151,7 +151,7 @@ func (s *Store) Insert(ctx context.Context, msg *Message) error {
 		return fmt.Errorf("marshal message content: %w", err)
 	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO c2c_messages (
+INSERT INTO im_c2c_messages (
 	sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
 	msg_seq, msg_type, content, status, created_at, revoked_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -190,7 +190,7 @@ func (s *Store) FindByClientMsgID(ctx context.Context, sdkAppID, fromID, toID, c
 	err := s.db.QueryRowContext(ctx, `
 SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
        msg_seq, msg_type, content, status, created_at, revoked_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND from_id = ? AND to_id = ? AND client_msg_id = ?
 LIMIT 1`,
 		sdkAppID, fromID, toID, clientMsgID,
@@ -269,7 +269,7 @@ func (s *Store) FindByMsgID(ctx context.Context, sdkAppID, msgID string) (*Messa
 	err := s.db.QueryRowContext(ctx, `
 SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
        msg_seq, msg_type, content, status, created_at, revoked_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND msg_id = ?
 LIMIT 1`,
 		sdkAppID, msgID,
@@ -323,7 +323,7 @@ func (s *Store) ListByConvSeq(ctx context.Context, sdkAppID, convKey string, las
 		rows, err = s.db.QueryContext(ctx, `
 SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
        msg_seq, msg_type, content, status, created_at, revoked_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND conv_key = ? AND msg_seq > ?
 ORDER BY msg_seq ASC
 LIMIT ?`,
@@ -337,7 +337,7 @@ LIMIT ?`,
 		rows, err = s.db.QueryContext(ctx, `
 SELECT sdk_app_id, msg_id, client_msg_id, from_id, to_id, conv_key,
        msg_seq, msg_type, content, status, created_at, revoked_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND conv_key = ? AND msg_seq < ?
 ORDER BY msg_seq DESC
 LIMIT ?`,
@@ -394,7 +394,7 @@ LIMIT ?`,
 // 返回 affected 行数：0 表示消息不存在或已撤回。
 func (s *Store) MarkRevoked(ctx context.Context, sdkAppID, msgID string, revokedAt time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-UPDATE c2c_messages
+UPDATE im_c2c_messages
 SET status = ?, revoked_at = ?
 WHERE sdk_app_id = ? AND msg_id = ? AND status = ?`,
 		statusRevoked, revokedAt.UTC(), sdkAppID, msgID, statusNormal,

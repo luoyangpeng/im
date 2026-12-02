@@ -20,9 +20,12 @@
 
 ### 2.1 表名
 
-- 使用全小写 `snake_case`，业务含义清晰的**复数**名词（如 `c2c_messages`、`group_members`、`desk_sessions`）。
-- 禁止无业务前缀的泛化名（如 `data`、`info`、`record`）。
-- 中间表 / 关联表使用双方实体名组合（如 `group_members`），避免仅用 `rel`、`map`。
+- **强制统一前缀 `im_`**：所有业务表物理表名必须以 `im_` 开头（如 `im_c2c_messages`、`im_group_members`、`im_groups`、`im_conversations`）。
+- `im_` 之后使用全小写 `snake_case`，业务含义清晰的**复数**名词。
+- 禁止无业务前缀的泛化名（如 `data`、`info`、`record`），也禁止省略 `im_` 的裸业务名（如禁止再建 `c2c_messages`）。
+- 中间表 / 关联表使用双方实体名组合并加前缀（如 `im_group_members`），避免仅用 `rel`、`map`。
+- goose 迁移元表（`goose_db_version`、`goose_lock`）为工具表，**不**加 `im_` 前缀。
+- 文档与代码注释中提及物理表时，一律写带前缀的全名，避免与逻辑模型简称混淆。
 
 ### 2.2 字段名
 
@@ -80,7 +83,7 @@
 建表示例（节选）：
 
 ```sql
-CREATE TABLE IF NOT EXISTS c2c_messages (
+CREATE TABLE IF NOT EXISTS im_c2c_messages (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id    VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     msg_id        VARCHAR(64)     NOT NULL COMMENT '服务端消息 ID',
@@ -153,7 +156,8 @@ revoked_at DATETIME(6) NULL DEFAULT NULL COMMENT '撤回时间（UTC）；为空
 - 文件命名：`NNNNN_snake_case_description.sql`（如 `00001_init_c2c_messages.sql`），版本号递增且不复用。
 - 每个脚本同时提供 `-- +goose Up` 与 `-- +goose Down`。
 - 多语句使用 `-- +goose StatementBegin` / `-- +goose StatementEnd` 包裹。
-- **禁止修改已在共享环境执行过的历史迁移内容来“改历史”**；结构演进（含补 COMMENT）一律新增版本。
+- **禁止修改已在共享/生产环境执行过的历史迁移内容来“改历史”**；结构演进（含补 COMMENT）一律新增版本。
+- **仅纯本地开发、且可全体重建库时**，允许改写尚未合入共享环境的早期迁移（例如统一 `im_` 表前缀），改写后需丢弃本地库并重新 `migrate up`，禁止依赖 RENAME 叠床架屋。
 - 本地开发可开 `mysql.auto_migrate`；生产关闭自动迁移，发布前用 `cmd/migrate` 执行。
 
 ---

@@ -41,6 +41,16 @@ type Counters struct {
 	BridgeTxToSelfFail   atomic.Int64 // 双轨桥接腾讯转自建失败次数
 	BridgeSelfToTxOK     atomic.Int64 // 双轨桥接自建转腾讯成功次数
 	BridgeSelfToTxFail   atomic.Int64 // 双轨桥接自建转腾讯失败次数
+	GroupCreateOK        atomic.Int64 // 建群成功累计次数
+	GroupCreateFail      atomic.Int64 // 建群失败累计次数
+	GroupMutateOK        atomic.Int64 // 邀请/退群/踢人/禁言/解散成功累计次数
+	GroupMutateFail      atomic.Int64 // 群成员变更失败累计次数
+	GroupSendOK          atomic.Int64 // 群消息发送成功（含幂等）累计次数
+	GroupSendFail        atomic.Int64 // 群消息发送失败累计次数
+	GroupRoamOK          atomic.Int64 // 群漫游成功累计次数
+	GroupRoamFail        atomic.Int64 // 群漫游失败累计次数
+	GroupRevokeOK        atomic.Int64 // 群撤回成功累计次数
+	GroupRevokeFail      atomic.Int64 // 群撤回失败累计次数
 	Kick                 atomic.Int64 // 触发踢下线累计次数
 }
 
@@ -83,6 +93,16 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"bridge_tx_to_self_fail": c.BridgeTxToSelfFail.Load(),
 		"bridge_self_to_tx_ok":   c.BridgeSelfToTxOK.Load(),
 		"bridge_self_to_tx_fail": c.BridgeSelfToTxFail.Load(),
+		"group_create_ok":        c.GroupCreateOK.Load(),
+		"group_create_fail":      c.GroupCreateFail.Load(),
+		"group_mutate_ok":        c.GroupMutateOK.Load(),
+		"group_mutate_fail":      c.GroupMutateFail.Load(),
+		"group_send_ok":          c.GroupSendOK.Load(),
+		"group_send_fail":        c.GroupSendFail.Load(),
+		"group_roam_ok":          c.GroupRoamOK.Load(),
+		"group_roam_fail":        c.GroupRoamFail.Load(),
+		"group_revoke_ok":        c.GroupRevokeOK.Load(),
+		"group_revoke_fail":      c.GroupRevokeFail.Load(),
 		"kick":                   c.Kick.Load(),
 	}
 }

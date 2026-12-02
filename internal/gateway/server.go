@@ -66,6 +66,22 @@ type ProfileHandler interface {
 	ListBlacklist(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 }
 
+// GroupHandler 定义网关对群聊领域的最小依赖接口。
+type GroupHandler interface {
+	Create(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Dismiss(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Invite(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Quit(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Kick(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Mute(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	List(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	MemberList(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Send(ctx context.Context, sdkAppID, fromID string, body json.RawMessage) (any, int)
+	Roam(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Revoke(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	Read(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
 // Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
 type Router interface {
 	SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error
@@ -83,6 +99,7 @@ type Server struct {
 	conv     ConversationHandler
 	media    MediaHandler
 	profile  ProfileHandler
+	group    GroupHandler
 	hub      *Hub
 	routes   Router
 	log      *slog.Logger
@@ -142,6 +159,11 @@ func (s *Server) SetMedia(svc MediaHandler) {
 // SetProfile 注入资料与关系链业务处理器（由 cmd/im 在启动装配阶段调用）。
 func (s *Server) SetProfile(svc ProfileHandler) {
 	s.profile = svc
+}
+
+// SetGroup 注入群聊业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetGroup(svc GroupHandler) {
+	s.group = svc
 }
 
 // Hub 返回本机连接表实例。
@@ -359,6 +381,52 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 	case "blacklist.list":
 		s.handleProfileCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 			return s.profile.ListBlacklist(ctx, sdkAppID, userID, body)
+		})
+	case "group.create":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Create(ctx, sdkAppID, userID, body)
+		})
+	case "group.dismiss":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Dismiss(ctx, sdkAppID, userID, body)
+		})
+	case "group.invite":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Invite(ctx, sdkAppID, userID, body)
+		})
+	case "group.quit":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Quit(ctx, sdkAppID, userID, body)
+		})
+	case "group.kick":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Kick(ctx, sdkAppID, userID, body)
+		})
+	case "group.mute":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Mute(ctx, sdkAppID, userID, body)
+		})
+	case "group.list":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.List(ctx, sdkAppID, userID, body)
+		})
+	case "group.member.list":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.MemberList(ctx, sdkAppID, userID, body)
+		})
+	case "group.send":
+		s.handleGroupSend(c, f)
+	case "group.roam":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Roam(ctx, sdkAppID, userID, body)
+		})
+	case "group.revoke":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Revoke(ctx, sdkAppID, userID, body)
+		})
+	case "group.read":
+		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.group.Read(ctx, sdkAppID, userID, body)
 		})
 	default:
 		s.replyCode(c, f, errcode.AuthUnknownCommand, errcode.Message(errcode.AuthUnknownCommand), nil)
@@ -679,6 +747,36 @@ func (s *Server) handleProfileCommand(c *Conn, f *Frame, call func(ctx context.C
 	defer cancel()
 	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
 	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handleGroupCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.group == nil {
+		s.replyCode(c, f, errcode.Internal, "group not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handleGroupSend(c *Conn, f *Frame) {
+	s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+		type connAwareSender interface {
+			SendFromConn(ctx context.Context, sdkAppID, fromID, connID string, body json.RawMessage) (any, int)
+		}
+		if sender, ok := s.group.(connAwareSender); ok {
+			return sender.SendFromConn(ctx, sdkAppID, userID, c.ID, body)
+		}
+		return s.group.Send(ctx, sdkAppID, userID, body)
+	})
 }
 
 func (s *Server) replyCode(c *Conn, req *Frame, code int, msg string, body any) {

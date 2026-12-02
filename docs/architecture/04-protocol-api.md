@@ -190,21 +190,58 @@
 | 3002 | 媒体上传会话不存在或已过期 |
 | 3003 | 媒体对象存储服务不可用 |
 
+群聊错误码（2100–2199）：
+
+| 码 | 含义 |
+| --- | --- |
+| 2101 | 群请求参数非法 |
+| 2102 | 群不存在或已解散 |
+| 2103 | 非群成员，无权操作 |
+| 2104 | 权限不足（如非群主踢人/禁言/解散） |
+| 2105 | 目标用户已是群成员 |
+| 2106 | 群成员已达上限 |
+| 2107 | 发送方当前被禁言 |
+| 2108 | 群消息不存在 |
+| 2109 | 撤回超过时限 |
+| 2110 | 无权撤回（非发送方） |
+| 2111 | 群消息发送持久化失败 |
+| 2112 | 群主不可直接退群（需先解散或转让，S6 仅支持解散） |
+
 ### 2.3 群聊
 
 | cmd | 说明 |
 | --- | --- |
 | `group.create` / `group.dismiss` | 创建 / 解散 |
 | `group.list` | 查询当前用户已加入的群列表（分页） |
-| `group.apply` / `group.invite` / `group.quit` | 入退群 |
-| `group.approve` | 审批入群 |
+| `group.apply` / `group.invite` / `group.quit` | 入退群（S6 Work：`invite` 免同意直接入群；`apply`/`approve` 留给 S10） |
+| `group.approve` | 审批入群（S10） |
 | `group.send` / `group.revoke` | 发消息（带 `client_msg_id` 幂等）/ 撤回 |
 | `group.roam` | 按 `group_id + last_seq` 拉取群历史消息 |
-| `group.read` | 上报群消息已读游标（可选） |
+| `group.read` | 上报群消息已读游标（联动会话未读清零） |
 | `group.mute` / `group.kick` | 禁言 / 踢人 |
-| `group.role.set` / `group.transfer` | 设置管理员 / 转让群主 |
-| `group.info.set` / `group.member.list` | 资料与成员分页 |
-| `push.group.*` | 群消息与系统通知下行 |
+| `group.role.set` / `group.transfer` | 设置管理员 / 转让群主（S10） |
+| `group.info.set` / `group.member.list` | 资料与成员分页（S6 先实现 `member.list`） |
+| `push.group.msg` / `push.group.revoke` / `push.group.tips` | 群消息、撤回与系统提示下行 |
+
+#### S6 Work 群协议摘要
+
+```json
+// group.create req: { "name": "产品组", "member_ids": ["u_b","u_c"], "notification": "", "face_url": "" }
+// group.create resp: { "group_id": "g_...", "type": "Work", "name": "产品组", "owner_id": "u_a", "member_count": 3 }
+
+// group.invite req: { "group_id": "g_...", "member_ids": ["u_d"] }
+// group.quit req: { "group_id": "g_..." }
+// group.dismiss req: { "group_id": "g_..." }
+// group.kick req: { "group_id": "g_...", "user_id": "u_b" }
+// group.mute req: { "group_id": "g_...", "user_id": "u_b", "mute_seconds": 600 }  // 0=解除禁言
+
+// group.send req: { "group_id": "g_...", "type": 1, "content": {"text":"hi"}, "client_msg_id": "c_..." }
+// group.send resp: { "msg_id": "m_...", "msg_seq": 1, "created_at": "...", "duplicate": false }
+// group.roam req: { "group_id": "g_...", "last_seq": 0, "count": 20, "direction": "older|newer" }
+// group.read req: { "group_id": "g_...", "read_seq": 12 }
+// group.member.list req: { "group_id": "g_...", "limit": 50, "cursor": "" }
+// group.list req: { "limit": 50, "cursor": "" }
+```
 
 ### 2.4 关系链与资料
 

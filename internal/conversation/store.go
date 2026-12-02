@@ -130,6 +130,11 @@ func C2CConvID(a, b string) string {
 	return "c2c:" + b + ":" + a
 }
 
+// GroupConvID 根据群 ID 生成群聊 conv_id：group:{group_id}。
+func GroupConvID(groupID string) string {
+	return "group:" + groupID
+}
+
 // BuildSummary 根据消息类型与内容构造列表摘要，文本截断至 summaryTextMaxRunes。
 func BuildSummary(msgType int, fromID, status string, content map[string]any) MsgSummary {
 	sum := MsgSummary{MsgType: msgType, FromID: fromID, Status: status}
@@ -164,6 +169,8 @@ func BuildSummary(msgType int, fromID, status string, content map[string]any) Ms
 		} else {
 			sum.Text = "[自定义消息]"
 		}
+	case 9: // MsgGroupTips
+		sum.Text = "[群提示]"
 	default:
 		if text, ok := content["text"].(string); ok {
 			sum.Text = truncateRunes(text, summaryTextMaxRunes)
@@ -213,7 +220,7 @@ func (s *Store) UpsertLastMessage(ctx context.Context, c *Conversation) error {
 	}
 
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO conversations (
+INSERT INTO im_conversations (
 	sdk_app_id, user_id, conv_id, conv_type, peer_id,
 	last_msg_id, last_msg_seq, last_msg_summary, last_time,
 	self_read_seq, peer_read_seq, unread, pinned, muted,
@@ -246,7 +253,7 @@ func (s *Store) UpdateSummaryIfLast(ctx context.Context, sdkAppID, userID, convI
 		return false, err
 	}
 	res, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET last_msg_summary = ?, updated_at = ?
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND last_msg_id = ?`,
 		summaryJSON, updatedAt.UTC(), sdkAppID, userID, convID, msgID,
@@ -264,7 +271,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND last_msg_id = ?`,
 // SetSelfReadSeq 单调推进本端已读游标。
 func (s *Store) SetSelfReadSeq(ctx context.Context, sdkAppID, userID, convID string, readSeq int64, updatedAt time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET self_read_seq = IF(? > self_read_seq, ?, self_read_seq), updated_at = ?
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`,
 		readSeq, readSeq, updatedAt.UTC(), sdkAppID, userID, convID,
@@ -278,7 +285,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`,
 // SetPeerReadSeq 单调推进对端已读游标（写入本端会话镜像的 peer_read_seq）。
 func (s *Store) SetPeerReadSeq(ctx context.Context, sdkAppID, userID, convID string, readSeq int64, updatedAt time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET peer_read_seq = IF(? > peer_read_seq, ?, peer_read_seq), updated_at = ?
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`,
 		readSeq, readSeq, updatedAt.UTC(), sdkAppID, userID, convID,
@@ -292,7 +299,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`,
 // MirrorUnread 将 Redis 会话未读镜像写回 MySQL。
 func (s *Store) MirrorUnread(ctx context.Context, sdkAppID, userID, convID string, unread int64, updatedAt time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET unread = ?, updated_at = ?
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`,
 		unread, updatedAt.UTC(), sdkAppID, userID, convID,
@@ -306,7 +313,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`,
 // SetPinned 设置置顶标记。
 func (s *Store) SetPinned(ctx context.Context, sdkAppID, userID, convID string, pinned bool, updatedAt time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET pinned = ?, updated_at = ?
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND deleted_at IS NULL`,
 		boolToTiny(pinned), updatedAt.UTC(), sdkAppID, userID, convID,
@@ -320,7 +327,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND deleted_at IS NULL`,
 // SetMuted 设置免打扰标记。
 func (s *Store) SetMuted(ctx context.Context, sdkAppID, userID, convID string, muted bool, updatedAt time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET muted = ?, updated_at = ?
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND deleted_at IS NULL`,
 		boolToTiny(muted), updatedAt.UTC(), sdkAppID, userID, convID,
@@ -334,7 +341,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND deleted_at IS NULL`,
 // SoftDelete 软删会话。
 func (s *Store) SoftDelete(ctx context.Context, sdkAppID, userID, convID string, deletedAt time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-UPDATE conversations
+UPDATE im_conversations
 SET deleted_at = ?, updated_at = ?, unread = 0
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ? AND deleted_at IS NULL`,
 		deletedAt.UTC(), deletedAt.UTC(), sdkAppID, userID, convID,
@@ -352,7 +359,7 @@ SELECT sdk_app_id, user_id, conv_id, conv_type, peer_id,
        last_msg_id, last_msg_seq, last_msg_summary, last_time,
        self_read_seq, peer_read_seq, unread, pinned, muted,
        deleted_at, created_at, updated_at
-FROM conversations
+FROM im_conversations
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`
 	if !includeDeleted {
 		query += ` AND deleted_at IS NULL`
@@ -374,7 +381,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?`
 func (s *Store) GetSelfReadSeq(ctx context.Context, sdkAppID, userID, convID string) (int64, error) {
 	var seq int64
 	err := s.db.QueryRowContext(ctx, `
-SELECT self_read_seq FROM conversations
+SELECT self_read_seq FROM im_conversations
 WHERE sdk_app_id = ? AND user_id = ? AND conv_id = ?
 LIMIT 1`, sdkAppID, userID, convID).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -395,7 +402,7 @@ SELECT sdk_app_id, user_id, conv_id, conv_type, peer_id,
        last_msg_id, last_msg_seq, last_msg_summary, last_time,
        self_read_seq, peer_read_seq, unread, pinned, muted,
        deleted_at, created_at, updated_at
-FROM conversations
+FROM im_conversations
 WHERE sdk_app_id = ? AND user_id = ? AND deleted_at IS NULL`)
 	if cursor != nil {
 		b.WriteString(`
@@ -443,7 +450,7 @@ SELECT sdk_app_id, user_id, conv_id, conv_type, peer_id,
        last_msg_id, last_msg_seq, last_msg_summary, last_time,
        self_read_seq, peer_read_seq, unread, pinned, muted,
        deleted_at, created_at, updated_at
-FROM conversations
+FROM im_conversations
 WHERE sdk_app_id = ? AND user_id = ? AND updated_at > ?
 ORDER BY updated_at ASC, id ASC
 LIMIT ?`, sdkAppID, userID, updatedAfter.UTC(), limit+1)

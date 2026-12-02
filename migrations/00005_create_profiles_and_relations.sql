@@ -1,6 +1,5 @@
 -- +goose Up
--- +goose StatementBegin
-CREATE TABLE IF NOT EXISTS profiles (
+CREATE TABLE IF NOT EXISTS im_profiles (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id  VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     user_id     VARCHAR(64)     NOT NULL COMMENT '用户唯一标识',
@@ -16,7 +15,7 @@ CREATE TABLE IF NOT EXISTS profiles (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='用户基础资料与自定义扩展字段表';
 
-CREATE TABLE IF NOT EXISTS relations (
+CREATE TABLE IF NOT EXISTS im_relations (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id  VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     user_id     VARCHAR(64)     NOT NULL COMMENT '关系发起方用户 ID',
@@ -32,7 +31,7 @@ CREATE TABLE IF NOT EXISTS relations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   COMMENT='生效中的用户好友与黑名单关系链表';
 
-CREATE TABLE IF NOT EXISTS friend_requests (
+CREATE TABLE IF NOT EXISTS im_friend_requests (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id  VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     request_id  VARCHAR(64)     NOT NULL COMMENT '好友申请唯一 ID（前缀 fr_）',
@@ -49,12 +48,9 @@ CREATE TABLE IF NOT EXISTS friend_requests (
     KEY idx_app_to_status_time (sdk_app_id, to_id, status, created_at),
     KEY idx_app_from_to_status (sdk_app_id, from_id, to_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  COMMENT='好友申请记录表（独立于 relations 避免拒绝后重申唯一键冲突）';
--- +goose StatementEnd
+  COMMENT='好友申请记录表（独立于 im_relations 避免拒绝后重申唯一键冲突）';
 
 -- +goose Down
--- +goose StatementBegin
-DROP TABLE IF EXISTS friend_requests;
-DROP TABLE IF EXISTS relations;
-DROP TABLE IF EXISTS profiles;
--- +goose StatementEnd
+DROP TABLE IF EXISTS im_friend_requests;
+DROP TABLE IF EXISTS im_relations;
+DROP TABLE IF EXISTS im_profiles;

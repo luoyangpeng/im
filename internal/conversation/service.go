@@ -10,6 +10,7 @@ import (
 
 	"im/internal/c2c"
 	"im/internal/config"
+	"im/internal/group"
 	"im/internal/pkg/errcode"
 	"im/internal/pkg/metrics"
 )
@@ -479,6 +480,113 @@ func (s *Service) OnC2CRead(ctx context.Context, ev c2c.C2CReadEvent) error {
 		peerTotal = 0
 	}
 	s.pushUserConv(ctx, ev.SDKAppID, ev.PeerID, convID, "read", peerTotal)
+	return nil
+}
+
+// OnGroupSent 实现 group.ConversationHook：群消息落库后更新各成员会话并增加非发送方未读。
+func (s *Service) OnGroupSent(ctx context.Context, ev group.GroupSentEvent) error {
+	convID := GroupConvID(ev.GroupID)
+	summary := BuildSummary(ev.MsgType, ev.FromID, ev.Status, ev.Content)
+	now := ev.CreatedAt.UTC().Truncate(time.Microsecond)
+	if now.IsZero() {
+		now = time.Now().UTC().Truncate(time.Microsecond)
+	}
+	for _, userID := range ev.MemberIDs {
+		c := &Conversation{
+			SDKAppID:       ev.SDKAppID,
+			UserID:         userID,
+			ConvID:         convID,
+			ConvType:       ConvTypeGroup,
+			PeerID:         ev.GroupID,
+			LastMsgID:      ev.MsgID,
+			LastMsgSeq:     ev.MsgSeq,
+			LastMsgSummary: &summary,
+			LastTime:       &now,
+			UpdatedAt:      now,
+			CreatedAt:      now,
+		}
+		if err := s.store.UpsertLastMessage(ctx, c); err != nil {
+			return fmt.Errorf("upsert group conv for %s: %w", userID, err)
+		}
+		if userID == ev.FromID {
+			total, err := s.store.GetUnreadTotal(ctx, ev.SDKAppID, userID)
+			if err != nil {
+				total = 0
+			}
+			s.pushUserConv(ctx, ev.SDKAppID, userID, convID, "msg", total)
+			continue
+		}
+		sessionUnread, totalUnread, err := s.store.IncrUnread(ctx, ev.SDKAppID, userID, convID, s.cfg.Conversation.UnreadTTL)
+		if err != nil {
+			return fmt.Errorf("incr group unread for %s: %w", userID, err)
+		}
+		if err := s.store.MirrorUnread(ctx, ev.SDKAppID, userID, convID, sessionUnread, now); err != nil {
+			s.log.Warn("mirror group unread failed", "sdk_app_id", ev.SDKAppID, "user", userID, "conv_id", convID, "err", err)
+		}
+		s.pushUserConv(ctx, ev.SDKAppID, userID, convID, "msg", totalUnread)
+	}
+	return nil
+}
+
+// OnGroupRead 实现 group.ConversationHook：群已读上报后清零未读并镜像游标。
+func (s *Service) OnGroupRead(ctx context.Context, ev group.GroupReadEvent) error {
+	convID := GroupConvID(ev.GroupID)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := s.store.SetSelfReadSeq(ctx, ev.SDKAppID, ev.UserID, convID, ev.ReadSeq, now); err != nil {
+		return fmt.Errorf("set group self_read_seq: %w", err)
+	}
+	total, err := s.store.ClearUnread(ctx, ev.SDKAppID, ev.UserID, convID, s.cfg.Conversation.UnreadTTL)
+	if err != nil {
+		return fmt.Errorf("clear group unread: %w", err)
+	}
+	if err := s.store.MirrorUnread(ctx, ev.SDKAppID, ev.UserID, convID, 0, now); err != nil {
+		s.log.Warn("mirror unread after group.read failed", "sdk_app_id", ev.SDKAppID, "user", ev.UserID, "err", err)
+	}
+	s.pushUserConv(ctx, ev.SDKAppID, ev.UserID, convID, "read", total)
+	return nil
+}
+
+// OnGroupRevoked 实现 group.ConversationHook：刷新群会话摘要并按配置回退未读。
+func (s *Service) OnGroupRevoked(ctx context.Context, ev group.GroupRevokedEvent) error {
+	convID := GroupConvID(ev.GroupID)
+	now := ev.RevokedAt.UTC().Truncate(time.Microsecond)
+	if now.IsZero() {
+		now = time.Now().UTC().Truncate(time.Microsecond)
+	}
+	summary := BuildSummary(ev.MsgType, ev.FromID, "revoked", ev.Content)
+	for _, userID := range ev.MemberIDs {
+		if _, err := s.store.UpdateSummaryIfLast(ctx, ev.SDKAppID, userID, convID, ev.MsgID, summary, now); err != nil {
+			return fmt.Errorf("update group summary for %s: %w", userID, err)
+		}
+		if !s.cfg.Conversation.RevokeUnreadRollback || userID == ev.FromID {
+			total, err := s.store.GetUnreadTotal(ctx, ev.SDKAppID, userID)
+			if err != nil {
+				total = 0
+			}
+			s.pushUserConv(ctx, ev.SDKAppID, userID, convID, "revoke", total)
+			continue
+		}
+		selfRead, err := s.store.GetSelfReadSeq(ctx, ev.SDKAppID, userID, convID)
+		if err != nil {
+			return fmt.Errorf("get group self_read_seq: %w", err)
+		}
+		if ev.MsgSeq > selfRead {
+			sessionUnread, totalUnread, err := s.store.DecrUnread(ctx, ev.SDKAppID, userID, convID, 1, s.cfg.Conversation.UnreadTTL)
+			if err != nil {
+				return fmt.Errorf("decr group unread on revoke: %w", err)
+			}
+			if err := s.store.MirrorUnread(ctx, ev.SDKAppID, userID, convID, sessionUnread, now); err != nil {
+				s.log.Warn("mirror group unread after revoke failed", "sdk_app_id", ev.SDKAppID, "user", userID, "err", err)
+			}
+			s.pushUserConv(ctx, ev.SDKAppID, userID, convID, "revoke", totalUnread)
+			continue
+		}
+		total, err := s.store.GetUnreadTotal(ctx, ev.SDKAppID, userID)
+		if err != nil {
+			total = 0
+		}
+		s.pushUserConv(ctx, ev.SDKAppID, userID, convID, "revoke", total)
+	}
 	return nil
 }
 

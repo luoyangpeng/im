@@ -19,22 +19,24 @@ const (
 	// MultiLoginKickAll 表示任意端新登录时踢掉该账号所有旧连接。
 	MultiLoginKickAll = "kick_all"
 
-	defaultMaxMessageBytes int64 = 64 * 1024
-	defaultMaxTextBytes    int   = 8 * 1024
-	defaultMaxCustomBytes  int   = 8 * 1024
-	defaultMaxRoamCount    int   = 100
-	defaultRevokeWindow          = 2 * time.Minute
-	defaultReadCursorTTL         = 30 * 24 * time.Hour
-	defaultMaxListCount    int   = 100
-	defaultUnreadTTL             = 90 * 24 * time.Hour
-	defaultMediaMaxBytes   int64 = 50 * 1024 * 1024
-	defaultMediaUploadTTL        = 15 * time.Minute
-	defaultMediaTicketTTL        = time.Hour
-	defaultAdminSkew             = 5 * time.Minute
-	defaultAdminNonceTTL         = 5 * time.Minute
-	defaultCallbackTimeout       = 2 * time.Second
-	defaultCallbackRetries       = 3
-	defaultBridgeMsgMapTTL       = 7 * 24 * time.Hour
+	defaultMaxMessageBytes       int64 = 64 * 1024
+	defaultMaxTextBytes          int   = 8 * 1024
+	defaultMaxCustomBytes        int   = 8 * 1024
+	defaultMaxRoamCount          int   = 100
+	defaultRevokeWindow                = 2 * time.Minute
+	defaultReadCursorTTL               = 30 * 24 * time.Hour
+	defaultMaxListCount          int   = 100
+	defaultUnreadTTL                   = 90 * 24 * time.Hour
+	defaultMediaMaxBytes         int64 = 50 * 1024 * 1024
+	defaultMediaUploadTTL              = 15 * time.Minute
+	defaultMediaTicketTTL              = time.Hour
+	defaultAdminSkew                   = 5 * time.Minute
+	defaultAdminNonceTTL               = 5 * time.Minute
+	defaultCallbackTimeout             = 2 * time.Second
+	defaultCallbackRetries             = 3
+	defaultBridgeMsgMapTTL             = 7 * 24 * time.Hour
+	defaultGroupMaxMember              = 200
+	defaultGroupMaxCreateMembers       = 40
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -46,6 +48,7 @@ type Config struct {
 	Auth         AuthConfig         `yaml:"auth"`
 	C2C          C2CConfig          `yaml:"c2c"`
 	Conversation ConversationConfig `yaml:"conversation"`
+	Group        GroupConfig        `yaml:"group"`
 	Media        MediaConfig        `yaml:"media"`
 	Admin        AdminConfig        `yaml:"admin"`
 	Callback     CallbackConfig     `yaml:"callback"`
@@ -108,6 +111,16 @@ type ConversationConfig struct {
 	MaxListCount         int           `yaml:"max_list_count"`         // 单次会话列表拉取条数上限，默认 100
 	UnreadTTL            time.Duration `yaml:"unread_ttl"`             // Redis 未读键 TTL，默认 90d
 	RevokeUnreadRollback bool          `yaml:"revoke_unread_rollback"` // 撤回未读消息时是否回退接收方未读，默认 true
+}
+
+// GroupConfig 定义 Work 群成员上限、幂等与漫游参数。
+type GroupConfig struct {
+	MaxMember        int           `yaml:"max_member"`         // 新建 Work 群默认成员上限，默认 200
+	MaxCreateMembers int           `yaml:"max_create_members"` // 建群/邀请单次最多附带成员数，默认 40
+	IdemTTL          time.Duration `yaml:"idem_ttl"`           // Redis 群消息幂等键过期时间，默认复用 c2c.idem_ttl
+	MaxRoamCount     int           `yaml:"max_roam_count"`     // 单次群漫游拉取条数上限，默认复用 c2c.max_roam_count
+	RevokeWindow     time.Duration `yaml:"revoke_window"`      // 群消息撤回时限，默认复用 c2c.revoke_window
+	MaxListCount     int           `yaml:"max_list_count"`     // 群列表/成员列表单次上限，默认 100
 }
 
 // MediaConfig 定义 S3 兼容对象存储预签名上传参数。
@@ -221,6 +234,11 @@ func Default() *Config {
 			MaxListCount:         defaultMaxListCount,
 			UnreadTTL:            defaultUnreadTTL,
 			RevokeUnreadRollback: true,
+		},
+		Group: GroupConfig{
+			MaxMember:        defaultGroupMaxMember,
+			MaxCreateMembers: defaultGroupMaxCreateMembers,
+			MaxListCount:     defaultMaxListCount,
 		},
 		Media: MediaConfig{
 			Endpoint:     "http://127.0.0.1:9000",
@@ -414,6 +432,24 @@ func (c *Config) Validate() error {
 	}
 	if c.Conversation.UnreadTTL <= 0 {
 		c.Conversation.UnreadTTL = defaultUnreadTTL
+	}
+	if c.Group.MaxMember <= 0 {
+		c.Group.MaxMember = defaultGroupMaxMember
+	}
+	if c.Group.MaxCreateMembers <= 0 {
+		c.Group.MaxCreateMembers = defaultGroupMaxCreateMembers
+	}
+	if c.Group.IdemTTL <= 0 {
+		c.Group.IdemTTL = c.C2C.IdemTTL
+	}
+	if c.Group.MaxRoamCount <= 0 {
+		c.Group.MaxRoamCount = c.C2C.MaxRoamCount
+	}
+	if c.Group.RevokeWindow <= 0 {
+		c.Group.RevokeWindow = c.C2C.RevokeWindow
+	}
+	if c.Group.MaxListCount <= 0 {
+		c.Group.MaxListCount = defaultMaxListCount
 	}
 	if c.Media.Region == "" {
 		c.Media.Region = "us-east-1"

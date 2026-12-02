@@ -64,7 +64,7 @@ func (s *Store) UpsertAccounts(ctx context.Context, sdkAppID string, userIDs []s
 	}()
 
 	stmt, err := tx.PrepareContext(ctx, `
-INSERT INTO accounts (sdk_app_id, user_id, status, created_at, updated_at)
+INSERT INTO im_accounts (sdk_app_id, user_id, status, created_at, updated_at)
 VALUES (?, ?, 'active', ?, ?)
 ON DUPLICATE KEY UPDATE
 	status = 'active',
@@ -92,7 +92,7 @@ ON DUPLICATE KEY UPDATE
 func (s *Store) SetAccountStatus(ctx context.Context, sdkAppID, userID, status string, now time.Time) error {
 	utcNow := now.UTC().Truncate(time.Microsecond)
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO accounts (sdk_app_id, user_id, status, created_at, updated_at)
+INSERT INTO im_accounts (sdk_app_id, user_id, status, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
 	status = VALUES(status),
@@ -108,7 +108,7 @@ func (s *Store) GetAccount(ctx context.Context, sdkAppID, userID string) (*Accou
 	var a Account
 	err := s.db.QueryRowContext(ctx, `
 SELECT sdk_app_id, user_id, status, created_at, updated_at
-FROM accounts
+FROM im_accounts
 WHERE sdk_app_id = ? AND user_id = ?
 LIMIT 1`, sdkAppID, userID).Scan(&a.SDKAppID, &a.UserID, &a.Status, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

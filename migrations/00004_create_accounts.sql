@@ -1,6 +1,6 @@
 -- +goose Up
 -- +goose StatementBegin
-CREATE TABLE IF NOT EXISTS accounts (
+CREATE TABLE IF NOT EXISTS im_accounts (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id  VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     user_id     VARCHAR(64)     NOT NULL COMMENT '用户唯一标识（禁止包含冒号）',
@@ -16,5 +16,5 @@ CREATE TABLE IF NOT EXISTS accounts (
 
 -- +goose Down
 -- +goose StatementBegin
-DROP TABLE IF EXISTS accounts;
+DROP TABLE IF EXISTS im_accounts;
 -- +goose StatementEnd

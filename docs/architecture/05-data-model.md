@@ -14,16 +14,18 @@
 ## 2. 多租户键设计与分库分表策略
 
 - 所有业务表、索引、Redis 键、MQ 消息体均必须包含 `sdk_app_id` 作为第一隔离维度。
-- **表基础约定**：统一使用 InnoDB 存储引擎、`utf8mb4` / `utf8mb4_unicode_ci` 字符集；时间字段统一 `DATETIME(6)`（UTC 存储）；半结构化动态字段（如 `content`、`custom`、`extra`、`last_msg_summary`）使用 MySQL 8.0 原生 `JSON` 类型；所有业务表使用 `BIGINT UNSIGNED AUTO_INCREMENT` 作为聚簇主键 `id`，保证顺序追加写避免页分裂。**表与字段必须带中文 `COMMENT`**，命名、类型与迁移约定详见 [MySQL 表设计规范](../standards/mysql-table-design.md)。
+- **表基础约定**：业务表物理名统一 `im_` 前缀（如 `im_c2c_messages`）；统一使用 InnoDB 存储引擎、`utf8mb4` / `utf8mb4_unicode_ci` 字符集；时间字段统一 `DATETIME(6)`（UTC 存储）；半结构化动态字段（如 `content`、`custom`、`extra`、`last_msg_summary`）使用 MySQL 8.0 原生 `JSON` 类型；所有业务表使用 `BIGINT UNSIGNED AUTO_INCREMENT` 作为聚簇主键 `id`，保证顺序追加写避免页分裂。**表与字段必须带中文 `COMMENT`**，命名、类型与迁移约定详见 [MySQL 表设计规范](../standards/mysql-table-design.md)。
 - **ID 分隔符约束**：`sdk_app_id`、`user_id`、`device_id`、`group_id`、`client_msg_id` 均**严禁包含 `:` 分隔符**，避免破坏签名载荷、`conv_key` 归一化及 Redis 键边界。
 - **分库分表与分区设计原则**（面向会话查询局部性，避免按 `msg_id` 随机路由导致漫游跨分片广播）：
-  - `c2c_messages`：单表阶段直接靠复合索引支撑；大数据量阶段按 `(sdk_app_id, conv_key)` 哈希分表或叠加按月时间分区（方便整分区归档/淘汰）
-  - `group_messages`：按 `(sdk_app_id, group_id)` 哈希分表或叠加按月时间分区
-  - 用户维表（`accounts` / `profiles` / `relations` / `conversations`）：按 `(sdk_app_id, user_id)` 哈希分片
+  - `im_c2c_messages`：单表阶段直接靠复合索引支撑；大数据量阶段按 `(sdk_app_id, conv_key)` 哈希分表或叠加按月时间分区（方便整分区归档/淘汰）
+  - `im_group_messages`：按 `(sdk_app_id, group_id)` 哈希分表或叠加按月时间分区
+  - 用户维表（`im_accounts` / `im_profiles` / `im_relations` / `im_conversations`）：按 `(sdk_app_id, user_id)` 哈希分片
 
 ## 3. MySQL 表设计
 
-### 3.1 accounts
+> 下列小节标题使用逻辑简称；**物理表名一律加 `im_` 前缀**（如逻辑 `accounts` → 物理 `im_accounts`，逻辑 `groups` → 物理 `im_groups`）。
+
+### 3.1 accounts（物理表 `im_accounts`）
 
 ```json
 {
@@ -38,7 +40,7 @@
 
 索引：`unique(sdk_app_id, user_id)`
 
-### 3.2 profiles
+### 3.2 profiles（物理表 `im_profiles`）
 
 ```json
 {
@@ -55,7 +57,7 @@
 
 索引：`unique(sdk_app_id, user_id)`
 
-### 3.3 relations（好友 / 黑名单）与 friend_requests（好友申请）
+### 3.3 relations（物理表 `im_relations`）与 friend_requests（物理表 `im_friend_requests`）
 
 `relations` 仅存储生效中的关系状态（`friend` | `blacklist`）；双向好友场景下新增/删除须通过 MySQL 事务（按固定用户序加锁防死锁）同步维护 `A→B` 与 `B→A` 两条记录。
 
@@ -91,29 +93,32 @@
 
 索引：`unique(sdk_app_id, request_id)`；`{sdk_app_id, to_id, status, created_at: -1}`；`{sdk_app_id, from_id, to_id, status}`。
 
-### 3.4 groups
+### 3.4 groups（物理表 `im_groups`）
 
 ```json
 {
   "sdk_app_id": "10001",
   "group_id": "g_2001",
-  "type": "Public",
+  "type": "Work",
   "name": "产品交流",
   "owner_id": "u_1001",
   "notification": "群公告",
   "face_url": "",
-  "max_member": 2000,
-  "apply_mode": "need_approve",
-  "invite_mode": "admin_only",
+  "max_member": 200,
+  "apply_mode": "free",
+  "invite_mode": "member",
   "custom": {},
   "msg_seq": 12086,
-  "created_at": "ISODate"
+  "status": "normal|dismissed",
+  "created_at": "ISODate",
+  "updated_at": "ISODate",
+  "dismissed_at": null
 }
 ```
 
-索引：`unique(sdk_app_id, group_id)`；`msg_seq` 仅作为异步快照，高频分配由 Redis `seq:group:{app}:{group_id}` 承担（避免打爆单行写锁）。
+索引：`unique(sdk_app_id, group_id)`；`{sdk_app_id, owner_id}`；`msg_seq` 仅作为异步快照，高频分配由 Redis `seq:group:{app}:{group_id}` 承担（避免打爆单行写锁）。S6 仅实现 `Work`；`Public`/`Meeting`/`AVChatRoom` 见 S10。
 
-### 3.5 group_members
+### 3.5 group_members（物理表 `im_group_members`）
 
 ```json
 {
@@ -129,7 +134,7 @@
 
 索引：`unique(sdk_app_id, group_id, user_id)`；`{sdk_app_id, user_id}` 用于「我的群」。
 
-### 3.6 c2c_messages
+### 3.6 c2c_messages（物理表 `im_c2c_messages`）
 
 ```json
 {
@@ -158,7 +163,7 @@
 
 `conv_key` 规范化：`min(from,to):max(from,to)`。
 
-### 3.7 group_messages
+### 3.7 group_messages（物理表 `im_group_messages`）
 
 ```json
 {
@@ -186,7 +191,7 @@
 
 AVChatRoom 可写入短期表或不落库，仅走实时通道。
 
-### 3.8 conversations（云端会话镜像与已读游标）
+### 3.8 conversations（物理表 `im_conversations`，云端会话镜像与已读游标）
 
 逻辑模型：
 

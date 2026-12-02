@@ -1,7 +1,8 @@
 -- +goose Up
--- 为存量 c2c_messages 表/字段补齐中文 COMMENT（对齐 MySQL 表设计规范）
+-- 历史版本：早期曾为单聊表补 COMMENT；现 00001 建表已含完整 COMMENT。
+-- 保留本版本以维持 goose 版本号连续；对 im_c2c_messages 再执行一次幂等 COMMENT 对齐。
 -- +goose StatementBegin
-ALTER TABLE c2c_messages
+ALTER TABLE im_c2c_messages
     MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     MODIFY COLUMN sdk_app_id VARCHAR(64) NOT NULL COMMENT '租户应用 ID',
     MODIFY COLUMN msg_id VARCHAR(64) NOT NULL COMMENT '服务端消息 ID',
@@ -22,7 +23,7 @@ ALTER TABLE c2c_messages
 -- +goose Down
 -- 回滚时显式清空表/字段备注（MySQL 省略 COMMENT 子句会保留原备注）
 -- +goose StatementBegin
-ALTER TABLE c2c_messages
+ALTER TABLE im_c2c_messages
     MODIFY COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '',
     MODIFY COLUMN sdk_app_id VARCHAR(64) NOT NULL COMMENT '',
     MODIFY COLUMN msg_id VARCHAR(64) NOT NULL COMMENT '',

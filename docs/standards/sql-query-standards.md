@@ -34,13 +34,13 @@
 // 推荐
 err := s.db.QueryRowContext(ctx, `
 SELECT msg_id, msg_seq, status, created_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND msg_id = ?`,
 	sdkAppID, msgID,
 ).Scan(&msg.MsgID, &msg.MsgSeq, &msg.Status, &createdAt)
 
 // 不推荐：SELECT *、单行堆叠、状态魔法值写死在 SQL 中
-row := s.db.QueryRowContext(ctx, "select * from c2c_messages where msg_id = ? and status = 'normal'", msgID)
+row := s.db.QueryRowContext(ctx, "select * from im_c2c_messages where msg_id = ? and status = 'normal'", msgID)
 ```
 
 ---
@@ -129,7 +129,7 @@ if !ok {
 
 ```sql
 SELECT COALESCE(MAX(msg_seq), 0)
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND conv_key = ?
 ```
 
@@ -142,7 +142,7 @@ WHERE sdk_app_id = ? AND conv_key = ?
 ```sql
 -- 单聊漫游：沿 uniq_conv_seq 逆序扫描，耗时与翻到第几页无关
 SELECT msg_id, from_id, to_id, msg_seq, msg_type, content, status, created_at, revoked_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND conv_key = ? AND msg_seq < ?
 ORDER BY msg_seq DESC
 LIMIT ?
@@ -165,7 +165,7 @@ LIMIT ?
 ### 4.5 `JOIN` 与子查询
 
 - 在线路径的 `JOIN` 不超过 3 张表，关联列必须有索引，且以结果集小的表作为驱动表。
-- **禁止跨业务域 `JOIN`**（如 `c2c_messages` 关联 `profiles`）：不同域的表在后续切片会拆到不同服务或库，应在 `service.go` 通过接口分别查询后组装。
+- **禁止跨业务域 `JOIN`**（如 `im_c2c_messages` 关联 `im_profiles`）：不同域的表在后续切片会拆到不同服务或库，应在 `service.go` 通过接口分别查询后组装。
 - 优先使用 `JOIN` 或分步查询替代相关子查询；`IN (子查询)` 须确认执行计划未退化。
 - 默认使用 `UNION ALL`；`UNION` 会为去重产生临时表，仅在确实需要去重时使用。
 
@@ -210,7 +210,7 @@ profiles, err := s.FindProfiles(ctx, sdkAppID, userIDs)
 - 优先按唯一键定位单行；按状态流转更新时把前置状态写进条件，用 `RowsAffected` 判断是否成功，避免「先查后改」的竞态：
 
 ```sql
-UPDATE c2c_messages
+UPDATE im_c2c_messages
 SET status = ?, revoked_at = ?
 WHERE sdk_app_id = ? AND msg_id = ? AND status = ?
 ```
@@ -224,13 +224,13 @@ WHERE sdk_app_id = ? AND msg_id = ? AND status = ?
 - 幂等写入遵循「直接 `INSERT` + 唯一索引冲突兜底」：捕获 MySQL `1062` 并在 `store.go` 转换为 `ErrDuplicateKey`，再由 `service.go` 回查返回首次结果。不要用「先 `SELECT` 再 `INSERT`」代替唯一索引。
 - **禁止 `INSERT IGNORE`**：它会把数据截断、非空约束等其他错误一并降级为警告。
 - **禁止 `REPLACE INTO`**：其实际行为是「删除 + 插入」，会改变主键 `id` 并丢失未指定的列。
-- `INSERT ... ON DUPLICATE KEY UPDATE` 仅用于**只有一个唯一索引**的表（如 `conversations` 按会话更新镜像）。存在多个唯一索引的表（如 `c2c_messages`）禁止使用，因为命中哪个索引、更新哪一行是不确定的；这类表的覆盖写在事务内按各唯一键显式处理。引用待插入值时使用行别名（MySQL 8.0.19+），不使用已弃用的 `VALUES()` 函数：
+- `INSERT ... ON DUPLICATE KEY UPDATE` 仅用于**只有一个唯一索引**的表（如 `im_conversations` 按会话更新镜像）。存在多个唯一索引的表（如 `im_c2c_messages`）禁止使用，因为命中哪个索引、更新哪一行是不确定的；这类表的覆盖写在事务内按各唯一键显式处理。引用待插入值时使用行别名（MySQL 8.0.19+），不使用已弃用的 `VALUES()` 函数：
 
 ```sql
-INSERT INTO conversations (sdk_app_id, user_id, conv_id, last_msg_seq, updated_at)
+INSERT INTO im_conversations (sdk_app_id, user_id, conv_id, last_msg_seq, updated_at)
 VALUES (?, ?, ?, ?, ?) AS new
 ON DUPLICATE KEY UPDATE
-	last_msg_seq = GREATEST(conversations.last_msg_seq, new.last_msg_seq),
+	last_msg_seq = GREATEST(im_conversations.last_msg_seq, new.last_msg_seq),
 	updated_at   = new.updated_at
 ```
 
@@ -241,10 +241,10 @@ ON DUPLICATE KEY UPDATE
 
 ```sql
 -- 第一步：沿 idx_expire_at 取一批主键
-SELECT id FROM c2c_messages WHERE expire_at < ? ORDER BY expire_at LIMIT ?
+SELECT id FROM im_c2c_messages WHERE expire_at < ? ORDER BY expire_at LIMIT ?
 
 -- 第二步：按主键删除这一批
-DELETE FROM c2c_messages WHERE id IN (?, ?, ...)
+DELETE FROM im_c2c_messages WHERE id IN (?, ?, ...)
 ```
 
 - 后台任务的每一批都使用独立的带超时 context，并响应 `ctx.Done()` 及时退出。
@@ -300,7 +300,7 @@ if err := tx.Commit(); err != nil {
 
 ```sql
 SELECT /*+ MAX_EXECUTION_TIME(1000) */ msg_id, created_at
-FROM c2c_messages
+FROM im_c2c_messages
 WHERE sdk_app_id = ? AND created_at >= ? AND created_at < ?
 LIMIT ?
 ```
@@ -372,7 +372,7 @@ if err := rows.Err(); err != nil {
 
 按 [05-data-model.md §2](../architecture/05-data-model.md) 的演进规划，查询须提前保持兼容：
 
-- **携带分片键**：新增查询优先带上所在表的分片键——`c2c_messages` 为 `(sdk_app_id, conv_key)`，`group_messages` 为 `(sdk_app_id, group_id)`，用户维表为 `(sdk_app_id, user_id)`。
+- **携带分片键**：新增查询优先带上所在表的分片键——`im_c2c_messages` 为 `(sdk_app_id, conv_key)`，`im_group_messages` 为 `(sdk_app_id, group_id)`，用户维表为 `(sdk_app_id, user_id)`。
 - 确实只能按非分片键定位的查询（如按 `msg_id`），在方法 GoDoc 中注明，便于分表时集中改造。
 - 禁止依赖自增主键 `id` 表达跨会话的全局顺序；会话内顺序以 `msg_seq` 为准。
 - 禁止跨业务域 `JOIN`（见 4.5）。

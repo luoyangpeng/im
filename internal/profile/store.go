@@ -103,7 +103,7 @@ func (s *Store) GetProfiles(ctx context.Context, sdkAppID string, userIDs []stri
 	}
 	query := fmt.Sprintf(`
 SELECT sdk_app_id, user_id, nick, avatar, gender, signature, custom, updated_at
-FROM profiles
+FROM im_profiles
 WHERE sdk_app_id = ? AND user_id IN (%s)`, placeholders)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -148,7 +148,7 @@ func (s *Store) UpsertProfile(ctx context.Context, p *Profile) error {
 		now = time.Now().UTC().Truncate(time.Microsecond)
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO profiles (sdk_app_id, user_id, nick, avatar, gender, signature, custom, created_at, updated_at)
+INSERT INTO im_profiles (sdk_app_id, user_id, nick, avatar, gender, signature, custom, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
 	nick = VALUES(nick),
@@ -167,7 +167,7 @@ ON DUPLICATE KEY UPDATE
 // CreateFriendRequest 插入一条新的好友申请记录。
 func (s *Store) CreateFriendRequest(ctx context.Context, req *FriendRequest) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO friend_requests (
+INSERT INTO im_friend_requests (
 	sdk_app_id, request_id, from_id, to_id, message, remark, status, expire_at, created_at, handled_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 		req.SDKAppID, req.RequestID, req.FromID, req.ToID, req.Message, req.Remark,
@@ -184,7 +184,7 @@ func (s *Store) GetFriendRequest(ctx context.Context, sdkAppID, requestID string
 	var handledAt sql.NullTime
 	err := s.db.QueryRowContext(ctx, `
 SELECT sdk_app_id, request_id, from_id, to_id, message, remark, status, expire_at, created_at, handled_at
-FROM friend_requests
+FROM im_friend_requests
 WHERE sdk_app_id = ? AND request_id = ?
 LIMIT 1`, sdkAppID, requestID).Scan(
 		&r.SDKAppID, &r.RequestID, &r.FromID, &r.ToID, &r.Message, &r.Remark,
@@ -211,14 +211,14 @@ func (s *Store) ListFriendRequests(ctx context.Context, sdkAppID, toID, status s
 	if status != "" && status != "all" {
 		rows, err = s.db.QueryContext(ctx, `
 SELECT sdk_app_id, request_id, from_id, to_id, message, remark, status, expire_at, created_at, handled_at
-FROM friend_requests
+FROM im_friend_requests
 WHERE sdk_app_id = ? AND to_id = ? AND status = ?
 ORDER BY created_at DESC, id DESC
 LIMIT ?`, sdkAppID, toID, status, limit)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
 SELECT sdk_app_id, request_id, from_id, to_id, message, remark, status, expire_at, created_at, handled_at
-FROM friend_requests
+FROM im_friend_requests
 WHERE sdk_app_id = ? AND to_id = ?
 ORDER BY created_at DESC, id DESC
 LIMIT ?`, sdkAppID, toID, limit)
@@ -264,7 +264,7 @@ func (s *Store) AcceptFriendRequest(ctx context.Context, sdkAppID, requestID, to
 	var handledAt sql.NullTime
 	err = tx.QueryRowContext(ctx, `
 SELECT sdk_app_id, request_id, from_id, to_id, message, remark, status, expire_at, created_at, handled_at
-FROM friend_requests
+FROM im_friend_requests
 WHERE sdk_app_id = ? AND request_id = ?
 LIMIT 1 FOR UPDATE`, sdkAppID, requestID).Scan(
 		&r.SDKAppID, &r.RequestID, &r.FromID, &r.ToID, &r.Message, &r.Remark,
@@ -281,7 +281,7 @@ LIMIT 1 FOR UPDATE`, sdkAppID, requestID).Scan(
 
 	utcNow := now.UTC().Truncate(time.Microsecond)
 	if _, err := tx.ExecContext(ctx, `
-UPDATE friend_requests
+UPDATE im_friend_requests
 SET status = ?, handled_at = ?
 WHERE sdk_app_id = ? AND request_id = ? AND status = ?`,
 		RequestAccepted, utcNow, sdkAppID, requestID, RequestPending); err != nil {
@@ -301,7 +301,7 @@ WHERE sdk_app_id = ? AND request_id = ? AND status = ?`,
 	}
 	for _, p := range []pair{p1, p2} {
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO relations (sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at)
+INSERT INTO im_relations (sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, 'normal', ?, ?)
 ON DUPLICATE KEY UPDATE
 	remark = VALUES(remark),
@@ -323,7 +323,7 @@ ON DUPLICATE KEY UPDATE
 // RejectFriendRequest 将待处理好友申请标记为 rejected。
 func (s *Store) RejectFriendRequest(ctx context.Context, sdkAppID, requestID, toID string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
-UPDATE friend_requests
+UPDATE im_friend_requests
 SET status = ?, handled_at = ?
 WHERE sdk_app_id = ? AND request_id = ? AND to_id = ? AND status = ?`,
 		RequestRejected, now.UTC().Truncate(time.Microsecond), sdkAppID, requestID, toID, RequestPending)
@@ -353,7 +353,7 @@ func (s *Store) DeleteFriendBidirectional(ctx context.Context, sdkAppID, userA, 
 	}
 	for _, pair := range [][2]string{{u1, u2}, {u2, u1}} {
 		if _, err := tx.ExecContext(ctx, `
-DELETE FROM relations
+DELETE FROM im_relations
 WHERE sdk_app_id = ? AND user_id = ? AND peer_id = ? AND type = ?`,
 			sdkAppID, pair[0], pair[1], RelationFriend); err != nil {
 			return fmt.Errorf("delete friend relation: %w", err)
@@ -374,14 +374,14 @@ func (s *Store) ListRelations(ctx context.Context, sdkAppID, userID, relType, af
 	if afterPeerID != "" {
 		rows, err = s.db.QueryContext(ctx, `
 SELECT sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at
-FROM relations
+FROM im_relations
 WHERE sdk_app_id = ? AND user_id = ? AND type = ? AND peer_id > ?
 ORDER BY peer_id ASC
 LIMIT ?`, sdkAppID, userID, relType, afterPeerID, limit+1)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
 SELECT sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at
-FROM relations
+FROM im_relations
 WHERE sdk_app_id = ? AND user_id = ? AND type = ?
 ORDER BY peer_id ASC
 LIMIT ?`, sdkAppID, userID, relType, limit+1)
@@ -409,7 +409,7 @@ LIMIT ?`, sdkAppID, userID, relType, limit+1)
 func (s *Store) AddBlacklist(ctx context.Context, sdkAppID, userID, peerID string, now time.Time) error {
 	utcNow := now.UTC().Truncate(time.Microsecond)
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO relations (sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at)
+INSERT INTO im_relations (sdk_app_id, user_id, peer_id, type, remark, status, created_at, updated_at)
 VALUES (?, ?, ?, ?, '', 'normal', ?, ?)
 ON DUPLICATE KEY UPDATE
 	status = 'normal',
@@ -424,7 +424,7 @@ ON DUPLICATE KEY UPDATE
 // RemoveBlacklist 将目标用户移出黑名单。
 func (s *Store) RemoveBlacklist(ctx context.Context, sdkAppID, userID, peerID string) error {
 	_, err := s.db.ExecContext(ctx, `
-DELETE FROM relations
+DELETE FROM im_relations
 WHERE sdk_app_id = ? AND user_id = ? AND peer_id = ? AND type = ?`,
 		sdkAppID, userID, peerID, RelationBlacklist)
 	if err != nil {
@@ -437,7 +437,7 @@ WHERE sdk_app_id = ? AND user_id = ? AND peer_id = ? AND type = ?`,
 func (s *Store) IsBlocked(ctx context.Context, sdkAppID, userA, userB string) (bool, error) {
 	var hit int
 	err := s.db.QueryRowContext(ctx, `
-SELECT 1 FROM relations
+SELECT 1 FROM im_relations
 WHERE sdk_app_id = ? AND type = ? AND (
 	(user_id = ? AND peer_id = ?) OR (user_id = ? AND peer_id = ?)
 )

@@ -1,6 +1,6 @@
 -- +goose Up
 -- +goose StatementBegin
-CREATE TABLE IF NOT EXISTS c2c_messages (
+CREATE TABLE IF NOT EXISTS im_c2c_messages (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id    VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     msg_id        VARCHAR(64)     NOT NULL COMMENT '服务端消息 ID',
@@ -26,5 +26,5 @@ CREATE TABLE IF NOT EXISTS c2c_messages (
 
 -- +goose Down
 -- +goose StatementBegin
-DROP TABLE IF EXISTS c2c_messages;
+DROP TABLE IF EXISTS im_c2c_messages;
 -- +goose StatementEnd

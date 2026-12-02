@@ -154,7 +154,7 @@ type SendReq struct {
 
 完整表结构设计、字段类型、索引命名与 **COMMENT 强制要求** 见 [MySQL 表设计规范](./mysql-table-design.md)；查询与写入语句（参数化、索引命中、分页、事务、`database/sql` 用法）见 [SQL 查询规范](./sql-query-standards.md)。本节仅列与编码强相关的约束：
 
-- 表名使用复数 `snake_case`（如 `c2c_messages`、`group_members`、`desk_sessions`），统一使用 InnoDB 引擎、`utf8mb4` 字符集与 `DATETIME(6)`（UTC）时间列，与 [05-data-model.md](../architecture/05-data-model.md) 保持一致。
+- 业务表名统一 `im_` 前缀 + 复数 `snake_case`（如 `im_c2c_messages`、`im_group_members`、`im_desk_sessions`），统一使用 InnoDB 引擎、`utf8mb4` 字符集与 `DATETIME(6)`（UTC）时间列，与 [05-data-model.md](../architecture/05-data-model.md) 及 [MySQL 表设计规范](./mysql-table-design.md) 保持一致。
 - **表与字段备注强制**：`CREATE TABLE` / `ADD COLUMN` 必须为表和每个字段编写中文 `COMMENT`；枚举取值、UTC 语义、可空含义写进备注。存量缺失通过新增迁移补齐，禁止长期空 COMMENT。
 - **版本化 SQL 迁移**：禁止在业务 `store.go` 中硬编码 `CREATE TABLE` / `ALTER TABLE`；所有表结构与索引演进必须以递增编号的 `goose` SQL 脚本提交到 `migrations/` 目录（同时提供 `-- +goose Up` 与 `-- +goose Down`），并通过 `embed.FS` 打包。生产环境应关闭 `mysql.auto_migrate`，在发布前由独立工具 `cmd/migrate`（配合 MySQL 表锁）执行升级；本地开发可在 `configs/config.yaml` 中开启 `auto_migrate: true`。
   - 唯一索引命名以 `uniq_` 开头（如 `uniq_client_msg`、`uniq_conv_seq`）。

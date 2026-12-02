@@ -1,6 +1,6 @@
 -- +goose Up
 -- +goose StatementBegin
-CREATE TABLE IF NOT EXISTS conversations (
+CREATE TABLE IF NOT EXISTS im_conversations (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键 ID',
     sdk_app_id        VARCHAR(64)     NOT NULL COMMENT '租户应用 ID',
     user_id           VARCHAR(64)     NOT NULL COMMENT '会话归属用户 ID',
@@ -29,5 +29,5 @@ CREATE TABLE IF NOT EXISTS conversations (
 
 -- +goose Down
 -- +goose StatementBegin
-DROP TABLE IF EXISTS conversations;
+DROP TABLE IF EXISTS im_conversations;
 -- +goose StatementEnd

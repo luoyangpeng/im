@@ -63,6 +63,17 @@ conversation:
   # 撤回接收方尚未读到的消息时是否回退未读计数
   revoke_unread_rollback: true
 
+group:
+  # Work 群默认成员上限
+  max_member: 200
+  # 建群/邀请单次最多附带成员数
+  max_create_members: 40
+  # 群消息幂等 TTL / 漫游上限 / 撤回窗口未配置时回退到 c2c 同名项
+  idem_ttl: 24h
+  max_roam_count: 100
+  revoke_window: 2m
+  max_list_count: 100
+
 media:
   # S3 兼容对象存储预签名上传配置（支持 MinIO / 腾讯云 COS / 阿里云 OSS / AWS S3）
   endpoint: "http://127.0.0.1:9000"

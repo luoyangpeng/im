@@ -1,4 +1,4 @@
-// im 是自建即时通信后端 S0–S7 阶段的单体服务入口。
+// im 是自建即时通信后端 S0–S8 阶段的单体服务入口。
 // 用法：im -config configs/config.yaml
 package main
 
@@ -24,6 +24,7 @@ import (
 	"im/internal/config"
 	"im/internal/conversation"
 	"im/internal/gateway"
+	"im/internal/group"
 	"im/internal/media"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
@@ -116,6 +117,10 @@ func main() {
 	profileSvc.SetEventNotifier(cbDispatcher)
 	c2cSvc.SetRelationChecker(profileSvc)
 
+	groupStore := group.NewStore(db, rdb)
+	groupSvc := group.New(cfg, groupStore, gw, logger, counters)
+	groupSvc.SetConversationHook(convSvc)
+
 	adminStore := admin.NewStore(db, rdb)
 	adminHandler := admin.NewHandler(cfg, adminStore, authSvc, gw, c2cSvc, cbDispatcher, logger, counters)
 	adminHandler.SetProfileAdmin(profileSvc)
@@ -141,6 +146,7 @@ func main() {
 	gw.SetConversation(convSvc)
 	gw.SetMedia(mediaSvc)
 	gw.SetProfile(profileSvc)
+	gw.SetGroup(groupSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {

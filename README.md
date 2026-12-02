@@ -1,6 +1,6 @@
-# 自建 IM（S0–S5 / S7 / S8 + 腾讯云平滑迁移套件）
+# 自建 IM（S0–S8 + 腾讯云平滑迁移套件）
 
-按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 落地，覆盖单聊全媒体/自定义消息、漫游/撤回/已读、会话未读与断网增量同步、Admin REST 与业务回调、用户资料与好友/黑名单关系链，并提供腾讯云 IM 历史数据迁移 CLI、灰度双轨桥接层及四端轻量 SDK。
+按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 落地，覆盖单聊全媒体/自定义消息、Work 群、漫游/撤回/已读、会话未读与断网增量同步、Admin REST 与业务回调、用户资料与好友/黑名单关系链，并提供腾讯云 IM 历史数据迁移 CLI、灰度双轨桥接层及四端轻量 SDK。
 
 ## 能力
 
@@ -12,6 +12,7 @@
 | S3 | `c2c.roam` / `c2c.revoke` / `c2c.read` |
 | S4 | `conv.list` / `pin` / `mute` / `delete` / `read`、`sync.pull` 增量同步、未读与 `push.conv.update` |
 | S5 | `media.prepare` / `media.finish`（S3/COS/OSS 预签名直传）与图片/语音/视频/文件/位置/表情/自定义消息 |
+| S6 | Work 群 `group.create/invite/quit/dismiss/kick/mute/send/roam/revoke/read/list/member.list` 与小群写扩散 |
 | S7 | `/v1/admin/*`（AdminSig 防重放、账号导入/失效踢人、代发/批量/强撤/查历史）、`BeforeSendMsg` / `AfterSendMsg` 回调 |
 | S8 | `profile.get/set`、`friend.*`、`blacklist.*` 与单聊黑名单拦截 |
 | 迁移与双轨 | `cmd/txmigrate` 历史迁移 CLI、`internal/bridge` 灰度双轨双向防环桥接、`sdks/` 四端轻量 SDK |

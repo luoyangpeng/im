@@ -716,6 +716,88 @@ func main() {
 	}
 	fmt.Println("[ok] S8: profile / friend / blacklist intercept")
 
+	// S6: Work 群三人互通 + 非成员发送失败
+	cUser := dial()
+	defer cUser.Close()
+	login(cUser, "u_c", "web", "dev_c1")
+
+	gCreateID := uuid.NewString()
+	gCreateBody, _ := json.Marshal(map[string]any{
+		"name":       "e2e-work",
+		"member_ids": []string{"u_b", "u_c"},
+	})
+	send(a2, frame{Cmd: "group.create", ReqID: gCreateID, Body: gCreateBody})
+	gCreateAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.create" && f.ReqID == gCreateID })
+	if gCreateAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("group.create failed: %d %s", gCreateAck.codeVal(), gCreateAck.Msg))
+	}
+	var gCreateResp struct {
+		GroupID string `json:"group_id"`
+	}
+	must(json.Unmarshal(gCreateAck.Body, &gCreateResp))
+	if gCreateResp.GroupID == "" {
+		panic("group.create missing group_id")
+	}
+	// B/C 至少收到建群 tips 推送之一
+	_ = readUntil(b, func(f frame) bool {
+		return f.Cmd == "push.group.tips" || f.Cmd == "push.group.msg" || f.Cmd == "push.conv.update"
+	})
+	_ = readUntil(cUser, func(f frame) bool {
+		return f.Cmd == "push.group.tips" || f.Cmd == "push.group.msg" || f.Cmd == "push.conv.update"
+	})
+
+	gSendID := uuid.NewString()
+	gClientMsgID := "c_g_" + uuid.NewString()
+	gSendBody, _ := json.Marshal(map[string]any{
+		"group_id":      gCreateResp.GroupID,
+		"type":          1,
+		"content":       map[string]any{"text": "hello-group"},
+		"client_msg_id": gClientMsgID,
+	})
+	send(a2, frame{Cmd: "group.send", ReqID: gSendID, Body: gSendBody})
+	gSendAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.send" && f.ReqID == gSendID })
+	if gSendAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("group.send failed: %d", gSendAck.codeVal()))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.group.msg" })
+	_ = readUntil(cUser, func(f frame) bool { return f.Cmd == "push.group.msg" })
+
+	// 非成员发送应失败
+	outsider := dial()
+	defer outsider.Close()
+	login(outsider, "u_outsider", "web", "dev_out1")
+	outSendID := uuid.NewString()
+	outSendBody, _ := json.Marshal(map[string]any{
+		"group_id":      gCreateResp.GroupID,
+		"type":          1,
+		"content":       map[string]any{"text": "nope"},
+		"client_msg_id": "c_out_" + uuid.NewString(),
+	})
+	send(outsider, frame{Cmd: "group.send", ReqID: outSendID, Body: outSendBody})
+	outAck := readUntil(outsider, func(f frame) bool { return f.Cmd == "group.send" && f.ReqID == outSendID })
+	if outAck.codeVal() != errcode.GroupNotMember {
+		panic(fmt.Sprintf("expected group not member(%d), got %d", errcode.GroupNotMember, outAck.codeVal()))
+	}
+
+	// 成员列表与漫游
+	memListID := uuid.NewString()
+	memListBody, _ := json.Marshal(map[string]any{"group_id": gCreateResp.GroupID, "limit": 50})
+	send(a2, frame{Cmd: "group.member.list", ReqID: memListID, Body: memListBody})
+	memListAck := readUntil(a2, func(f frame) bool { return f.Cmd == "group.member.list" && f.ReqID == memListID })
+	if memListAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("group.member.list failed: %d", memListAck.codeVal()))
+	}
+	gRoamID := uuid.NewString()
+	gRoamBody, _ := json.Marshal(map[string]any{
+		"group_id": gCreateResp.GroupID, "last_seq": 0, "count": 20, "direction": "older",
+	})
+	send(b, frame{Cmd: "group.roam", ReqID: gRoamID, Body: gRoamBody})
+	gRoamAck := readUntil(b, func(f frame) bool { return f.Cmd == "group.roam" && f.ReqID == gRoamID })
+	if gRoamAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("group.roam failed: %d", gRoamAck.codeVal()))
+	}
+	fmt.Println("[ok] S6: work group create / send / non-member rejected / roam")
+
 	// S1: 主动登出
 	logoutReqID := uuid.NewString()
 	send(a2, frame{Cmd: "auth.logout", ReqID: logoutReqID})

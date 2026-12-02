@@ -111,7 +111,7 @@ docs/architecture/
 | 目录 | `internal/c2c` |
 | 实现 | 发送校验 → 分配 seq → 落 MySQL → 在线 push；`client_msg_id` 去重 |
 | 接口 | `c2c.send`、`push.c2c.msg` |
-| 数据 | `c2c_messages`；Redis `idem:*` |
+| 数据 | `im_c2c_messages`；Redis `idem:*` |
 | 验收 | A↔B 互发文本；重复 `client_msg_id` 不双插；接收方在线必达 |
 
 ### S3 漫游 / 撤回 / 已读
@@ -130,7 +130,7 @@ docs/architecture/
 | 目录 | `internal/conversation` |
 | 实现 | 发消息更新会话序；未读 +1 / 已读清零；会话列表分页 |
 | 接口 | `conv.list`、`conv.read`、`conv.pin`、`conv.mute`、`conv.delete`、`push.conv.update` |
-| 数据 | Redis `unread:*`；可选 MySQL `conversations` |
+| 数据 | Redis `unread:*`；可选 MySQL `im_conversations` |
 | 验收 | 列表顺序正确；未读与清零正确；多端登录时未读通知（有则测） |
 
 ### S5 富媒体
@@ -150,7 +150,7 @@ docs/architecture/
 | 目录 | `internal/group` |
 | 实现 | 创建/邀请/退群；群消息；成员与禁言基础校验；小群写扩散推送 |
 | 接口 | `group.create`、`group.invite`、`group.quit`、`group.send`、`group.member.list`、`push.group.*` |
-| 数据 | `groups`、`group_members`、`group_messages` |
+| 数据 | `im_groups`、`im_group_members`、`im_group_messages` |
 | 验收 | 三人建群互通；非成员发送失败 |
 
 ### S7 Admin REST + 回调基础
@@ -169,7 +169,7 @@ docs/architecture/
 | 目录 | `internal/profile` |
 | 实现 | 资料读写；好友申请（独立 `friend_requests` 表）/同意；双向好友一致性；黑名单拦截 C2C |
 | 接口 | `profile.*`、`friend.*`、`blacklist.*` |
-| 数据 | `profiles`、`relations`、`friend_requests` |
+| 数据 | `im_profiles`、`im_relations`、`im_friend_requests` |
 | 验收 | 黑名单双方发消息失败；被拒后可重新发起好友申请；好友列表正确 |
 
 ### S9 服务拆分 + Presence + 推送与回调 Worker
@@ -257,9 +257,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前按腾讯云 IM 最小化迁移路线推进：S5 富媒体与自定义消息 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK。下一优先可选 S9（Presence/推送 Worker）或 S10（群类型扩展）。**
 
-完成后即可具备单聊全媒体/自定义消息、资料关系链、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work 群、资料关系链、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -270,7 +270,7 @@ docs/architecture/
 [x] S3 漫游撤回已读
 [x] S4 会话未读
 [x] S5 富媒体与自定义消息
-[ ] S6 Work 群
+[x] S6 Work 群
 [x] S7 Admin REST + 回调基础
 [x] S8 关系链与资料
 [ ] S9 服务拆分 / Presence / 推送与回调 Worker（已提前实现断网 sync.pull 与迁移期双轨桥接）
