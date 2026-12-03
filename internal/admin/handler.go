@@ -93,6 +93,8 @@ type Handler struct {
 	push       PushDeviceAdmin
 	moderation ModerationAdmin
 	campaign   CampaignAdmin
+	groups     GroupAdmin
+	appCfg     AppConfigAdmin
 	log        *slog.Logger
 	metrics    *metrics.Counters
 }
@@ -176,9 +178,48 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && relPath == "/messages/batch":
 		h.handleBatchSendC2C(w, r, sdkAppID, rawBody)
 	case r.Method == http.MethodPost && relPath == "/messages/revoke":
-		h.handleRevokeC2C(w, r, sdkAppID, rawBody)
+		h.handleRevokeMessage(w, r, sdkAppID, rawBody)
 	case r.Method == http.MethodGet && relPath == "/messages/c2c":
 		h.handleQueryC2CHistory(w, r, sdkAppID)
+	case r.Method == http.MethodPost && relPath == "/messages/group":
+		h.handleSendGroup(w, r, sdkAppID, rawBody)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/messages/group/"):
+		groupID := strings.TrimPrefix(relPath, "/messages/group/")
+		h.handleQueryGroupHistory(w, r, sdkAppID, groupID)
+	case r.Method == http.MethodGet && relPath == "/groups":
+		h.handleListGroups(w, r, sdkAppID)
+	case r.Method == http.MethodPost && relPath == "/groups":
+		h.handleCreateGroup(w, r, sdkAppID, rawBody)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/groups/") && strings.HasSuffix(relPath, "/members"):
+		groupID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/groups/"), "/members")
+		h.handleListGroupMembers(w, r, sdkAppID, groupID)
+	case r.Method == http.MethodPost && strings.HasPrefix(relPath, "/groups/") && strings.HasSuffix(relPath, "/members"):
+		groupID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/groups/"), "/members")
+		h.handleMutateGroupMembers(w, r, sdkAppID, groupID, rawBody)
+	case r.Method == http.MethodPost && strings.HasPrefix(relPath, "/groups/") && strings.HasSuffix(relPath, "/mute"):
+		groupID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/groups/"), "/mute")
+		h.handleMuteGroupMember(w, r, sdkAppID, groupID, rawBody)
+	case r.Method == http.MethodPost && strings.HasPrefix(relPath, "/groups/") && strings.HasSuffix(relPath, "/transfer"):
+		groupID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/groups/"), "/transfer")
+		h.handleTransferGroup(w, r, sdkAppID, groupID, rawBody)
+	case r.Method == http.MethodPost && strings.HasPrefix(relPath, "/groups/") && strings.HasSuffix(relPath, "/roles"):
+		groupID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/groups/"), "/roles")
+		h.handleSetGroupRole(w, r, sdkAppID, groupID, rawBody)
+	case r.Method == http.MethodDelete && strings.HasPrefix(relPath, "/groups/"):
+		groupID := strings.TrimPrefix(relPath, "/groups/")
+		h.handleDismissGroup(w, r, sdkAppID, groupID)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/groups/"):
+		groupID := strings.TrimPrefix(relPath, "/groups/")
+		h.handleGetGroup(w, r, sdkAppID, groupID)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/apps/") && strings.HasSuffix(relPath, "/config"):
+		pathAppID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/apps/"), "/config")
+		h.handleGetAppConfig(w, r, sdkAppID, pathAppID)
+	case r.Method == http.MethodPut && strings.HasPrefix(relPath, "/apps/") && strings.HasSuffix(relPath, "/config"):
+		pathAppID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/apps/"), "/config")
+		h.handlePutAppConfig(w, r, sdkAppID, pathAppID, rawBody)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/apps/") && strings.HasSuffix(relPath, "/callback"):
+		pathAppID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/apps/"), "/callback")
+		h.handleGetCallback(w, sdkAppID, pathAppID)
 	case r.Method == http.MethodPut && strings.HasPrefix(relPath, "/apps/") && strings.HasSuffix(relPath, "/callback"):
 		pathAppID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/apps/"), "/callback")
 		h.handleSetCallback(w, sdkAppID, pathAppID, rawBody)
@@ -459,23 +500,42 @@ func (h *Handler) handleBatchSendC2C(w http.ResponseWriter, r *http.Request, sdk
 	h.writeResp(w, http.StatusOK, errcode.OK, "ok", map[string]any{"results": results})
 }
 
-func (h *Handler) handleRevokeC2C(w http.ResponseWriter, r *http.Request, sdkAppID string, rawBody []byte) {
+func (h *Handler) handleRevokeMessage(w http.ResponseWriter, r *http.Request, sdkAppID string, rawBody []byte) {
 	var req struct {
-		MsgID string `json:"msg_id"`
+		MsgID    string `json:"msg_id"`
+		ChatType string `json:"chat_type"` // c2c | group；空则先 C2C 再 group
 	}
 	if err := json.Unmarshal(rawBody, &req); err != nil || strings.TrimSpace(req.MsgID) == "" {
 		h.metrics.AdminReqFail.Add(1)
 		h.writeResp(w, http.StatusBadRequest, errcode.C2CInvalidParam, "invalid msg_id", nil)
 		return
 	}
-	resp, code := h.c2cSvc.ForceRevoke(r.Context(), sdkAppID, req.MsgID, "")
-	if code != errcode.OK {
-		h.metrics.AdminReqFail.Add(1)
-		h.writeResp(w, http.StatusBadRequest, code, errcode.Message(code), nil)
+	msgID := strings.TrimSpace(req.MsgID)
+	chatType := strings.ToLower(strings.TrimSpace(req.ChatType))
+
+	tryC2C := chatType == "" || chatType == "c2c"
+	tryGroup := chatType == "" || chatType == "group"
+
+	if tryC2C {
+		resp, code := h.c2cSvc.ForceRevoke(r.Context(), sdkAppID, msgID, "")
+		if code == errcode.OK {
+			h.metrics.AdminReqOK.Add(1)
+			h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+			return
+		}
+		if chatType == "c2c" || code != errcode.C2CMsgNotFound {
+			h.metrics.AdminReqFail.Add(1)
+			h.writeResp(w, http.StatusBadRequest, code, errcode.Message(code), nil)
+			return
+		}
+	}
+	if tryGroup && h.groups != nil {
+		resp, code := h.groups.ForceRevoke(r.Context(), sdkAppID, msgID)
+		h.writeGroupResp(w, resp, code)
 		return
 	}
-	h.metrics.AdminReqOK.Add(1)
-	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+	h.metrics.AdminReqFail.Add(1)
+	h.writeResp(w, http.StatusBadRequest, errcode.C2CMsgNotFound, errcode.Message(errcode.C2CMsgNotFound), nil)
 }
 
 func (h *Handler) handleQueryC2CHistory(w http.ResponseWriter, r *http.Request, sdkAppID string) {

@@ -507,6 +507,85 @@ LIMIT ?`, sdkAppID, userID, statusNormal, sdkAppID, userID, cursor, fetchLimit)
 	return out, nil
 }
 
+// ListGroupsByApp 按租户分页列出群（Admin）；cursor 为上一页末条 group_id。
+func (s *Store) ListGroupsByApp(ctx context.Context, sdkAppID string, f AdminListFilter) ([]*GroupListItem, error) {
+	if f.Limit <= 0 {
+		return nil, fmt.Errorf("list groups by app: invalid limit %d", f.Limit)
+	}
+	fetchLimit := f.Limit + 1
+	args := []any{sdkAppID}
+	var b strings.Builder
+	b.WriteString(`
+SELECT g.sdk_app_id, g.group_id, g.type, g.name, g.owner_id, g.notification, g.face_url,
+       g.max_member, g.apply_mode, g.invite_mode, g.custom, g.msg_seq, g.status,
+       g.created_at, g.updated_at, g.dismissed_at, '' AS role,
+       (SELECT COUNT(*) FROM im_group_members gm WHERE gm.sdk_app_id = g.sdk_app_id AND gm.group_id = g.group_id) AS member_count
+FROM im_groups g
+WHERE g.sdk_app_id = ?`)
+	if f.Status != "" && f.Status != "all" {
+		b.WriteString(` AND g.status = ?`)
+		args = append(args, f.Status)
+	}
+	if f.Type != "" {
+		b.WriteString(` AND g.type = ?`)
+		args = append(args, f.Type)
+	}
+	if f.OwnerID != "" {
+		b.WriteString(` AND g.owner_id = ?`)
+		args = append(args, f.OwnerID)
+	}
+	if f.Query != "" {
+		like := f.Query + "%"
+		b.WriteString(` AND (g.group_id LIKE ? OR g.name LIKE ?)`)
+		args = append(args, like, like)
+	}
+	if f.Cursor != "" {
+		b.WriteString(` AND g.group_id > ?`)
+		args = append(args, f.Cursor)
+	}
+	b.WriteString(` ORDER BY g.group_id ASC LIMIT ?`)
+	args = append(args, fetchLimit)
+
+	rows, err := s.db.QueryContext(ctx, b.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list groups by app: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*GroupListItem, 0, fetchLimit)
+	for rows.Next() {
+		var (
+			item      GroupListItem
+			customRaw []byte
+			createdAt time.Time
+			updatedAt time.Time
+			dismissed sql.NullTime
+		)
+		if err := rows.Scan(
+			&item.SDKAppID, &item.GroupID, &item.Type, &item.Name, &item.OwnerID, &item.Notification, &item.FaceURL,
+			&item.MaxMember, &item.ApplyMode, &item.InviteMode, &customRaw, &item.MsgSeq, &item.Status,
+			&createdAt, &updatedAt, &dismissed, &item.Role, &item.MemberCount,
+		); err != nil {
+			return nil, fmt.Errorf("scan admin group: %w", err)
+		}
+		if err := unmarshalJSONMap(customRaw, &item.Custom); err != nil {
+			return nil, err
+		}
+		item.CreatedAt = createdAt.UTC()
+		item.UpdatedAt = updatedAt.UTC()
+		if dismissed.Valid {
+			t := dismissed.Time.UTC()
+			item.DismissedAt = &t
+		}
+		cp := item
+		out = append(out, &cp)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate admin groups: %w", err)
+	}
+	return out, nil
+}
+
 // SetMuteUntil Ã¦ÂÂ´Ã¦ÂÂ°Ã¦ÂÂÃ¥ÂÂÃ§Â¦ÂÃ¨Â¨ÂÃ¦ÂÂªÃ¦Â­Â¢Ã¦ÂÂ¶Ã©ÂÂ´Ã£ÂÂ
 func (s *Store) SetMuteUntil(ctx context.Context, sdkAppID, groupID, userID string, muteUntil int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `

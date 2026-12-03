@@ -4,3 +4,5 @@ bin/
 *.log
 .idea/
 .vscode/
+node_modules/
+web/admin/dist/

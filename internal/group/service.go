@@ -128,6 +128,7 @@ type DataStore interface {
 	ListMemberIDs(ctx context.Context, sdkAppID, groupID string) ([]string, error)
 	ListMembers(ctx context.Context, sdkAppID, groupID, cursor string, limit int) ([]*Member, error)
 	ListUserGroups(ctx context.Context, sdkAppID, userID, cursor string, limit int) ([]*GroupListItem, error)
+	ListGroupsByApp(ctx context.Context, sdkAppID string, f AdminListFilter) ([]*GroupListItem, error)
 	SetMuteUntil(ctx context.Context, sdkAppID, groupID, userID string, muteUntil int64) (int64, error)
 	SetMemberRole(ctx context.Context, sdkAppID, groupID, userID, role string) (int64, error)
 	TransferOwner(ctx context.Context, sdkAppID, groupID, oldOwnerID, newOwnerID string, now time.Time) error

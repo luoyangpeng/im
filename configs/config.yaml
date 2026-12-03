@@ -111,6 +111,8 @@ admin:
       "k_2026_01": "dev_admin_secret_change_me"
   max_skew: 5m
   nonce_ttl: 5m
+  # S13 管理后台静态目录（pnpm build 产物）；为空则不托管 /admin/
+  ui_dir: "web/admin/dist"
 
 callback:
   # 业务后台回调地址（为空时默认不发送外部 HTTP 回调）

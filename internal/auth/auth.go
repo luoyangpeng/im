@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -63,6 +64,9 @@ func (r *RedisRevocationStore) SetInvalidBefore(ctx context.Context, sdkAppID, u
 type Service struct {
 	cfg        *config.Config
 	revocation RevocationStore
+
+	mu              sync.RWMutex
+	multiLoginByApp map[string]string // 受 mu 保护：sdk_app_id -> 热覆盖多端策略
 }
 
 // New 创建鉴权服务实例。
@@ -126,10 +130,38 @@ func (s *Service) InvalidateAccount(ctx context.Context, sdkAppID, userID string
 	return s.revocation.SetInvalidBefore(ctx, sdkAppID, userID, invalidBefore, ttl)
 }
 
-// MultiLoginPolicy 返回当前生效的多端登录策略。
+// MultiLoginPolicy 返回全局 YAML 默认多端登录策略（无租户覆盖时使用）。
 func (s *Service) MultiLoginPolicy() string {
+	return s.MultiLoginPolicyFor("")
+}
+
+// MultiLoginPolicyFor 返回指定租户生效的多端登录策略（热覆盖优先，否则 YAML 默认）。
+func (s *Service) MultiLoginPolicyFor(sdkAppID string) string {
+	if sdkAppID != "" {
+		s.mu.RLock()
+		p, ok := s.multiLoginByApp[sdkAppID]
+		s.mu.RUnlock()
+		if ok && p != "" {
+			return p
+		}
+	}
 	if s.cfg.Auth.MultiLoginPolicy == "" {
 		return config.MultiLoginKickSamePlatform
 	}
 	return s.cfg.Auth.MultiLoginPolicy
+}
+
+// SetMultiLoginPolicyOverride 热覆盖指定租户的多端登录策略（供 Admin 应用配置写入）。
+func (s *Service) SetMultiLoginPolicyOverride(sdkAppID, policy string) {
+	sdkAppID = strings.TrimSpace(sdkAppID)
+	policy = strings.TrimSpace(policy)
+	if sdkAppID == "" || policy == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.multiLoginByApp == nil {
+		s.multiLoginByApp = make(map[string]string)
+	}
+	s.multiLoginByApp[sdkAppID] = policy
 }

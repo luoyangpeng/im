@@ -25,7 +25,7 @@ const (
 // Authenticator 定义网关对鉴权领域的最小依赖接口。
 type Authenticator interface {
 	VerifyLogin(sdkAppID, userID, userSig string) int
-	MultiLoginPolicy() string
+	MultiLoginPolicyFor(sdkAppID string) string
 }
 
 // C2CHandler 定义网关对单聊领域的最小依赖接口。
@@ -622,7 +622,7 @@ func (s *Server) handleLogin(c *Conn, f *Frame) {
 	}
 
 	// 按配置策略踢掉同账号旧连接（本机 Hub + 跨节点 Cluster）
-	policy := s.auth.MultiLoginPolicy()
+	policy := s.auth.MultiLoginPolicyFor(sdkAppID)
 	switch policy {
 	case config.MultiLoginKickSamePlatform:
 		for _, old := range s.hub.FindByUserPlatform(sdkAppID, userID, platform) {

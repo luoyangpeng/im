@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -158,6 +160,45 @@ func (m *memStore) ListMembers(_ context.Context, sdkAppID, groupID, cursor stri
 	}
 	if len(out) > limit+1 {
 		out = out[:limit+1]
+	}
+	return out, nil
+}
+
+func (m *memStore) ListGroupsByApp(_ context.Context, sdkAppID string, f AdminListFilter) ([]*GroupListItem, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*GroupListItem
+	for _, g := range m.groups {
+		if g.SDKAppID != sdkAppID {
+			continue
+		}
+		if f.Status != "" && f.Status != "all" && g.Status != f.Status {
+			continue
+		}
+		if f.Type != "" && g.Type != f.Type {
+			continue
+		}
+		if f.OwnerID != "" && g.OwnerID != f.OwnerID {
+			continue
+		}
+		if f.Query != "" && !strings.HasPrefix(g.GroupID, f.Query) && !strings.HasPrefix(g.Name, f.Query) {
+			continue
+		}
+		if f.Cursor != "" && g.GroupID <= f.Cursor {
+			continue
+		}
+		count := 0
+		for _, x := range m.members {
+			if x.SDKAppID == sdkAppID && x.GroupID == g.GroupID {
+				count++
+			}
+		}
+		cp := *g
+		out = append(out, &GroupListItem{Group: cp, MemberCount: count})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].GroupID < out[j].GroupID })
+	if len(out) > f.Limit+1 {
+		out = out[:f.Limit+1]
 	}
 	return out, nil
 }

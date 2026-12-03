@@ -584,6 +584,8 @@ MSG_DESK_TIPS = 11      // 客服系统提示（排队、转接、结束）
 
 Base：`https://{api-host}/v1/admin`
 
+管理后台 UI（S13）：`web/admin` SPA；本地 `pnpm dev`，生产构建后由 `admin.ui_dir` 托管至 `GET /admin/`（详见 [08-admin-console.md](./08-admin-console.md)）。
+
 鉴权头示例：
 
 ```http
@@ -626,10 +628,19 @@ X-Admin-Sig: {hex_hmac_sha256}
 
 | Method | Path | 说明 |
 | --- | --- | --- |
-| POST | `/groups` | 创建群 |
-| DELETE | `/groups/{group_id}` | 解散 |
-| POST | `/groups/{group_id}/members` | 加减员 |
+| GET | `/groups` | 租户级群列表（Query：`cursor`、`limit`、`type`、`status`、`owner_id`、`q`） |
+| GET | `/groups/{group_id}` | 群详情（含 `member_count`） |
+| POST | `/groups` | 创建群（body：`owner_id`、`type`、`name`、`member_ids`、`notification`、`face_url`） |
+| DELETE | `/groups/{group_id}` | 管理员解散 |
+| GET | `/groups/{group_id}/members` | 成员分页（Query：`cursor`、`limit`） |
+| POST | `/groups/{group_id}/members` | 加减员（body：`op=add\|remove`，`user_ids[]`） |
+| POST | `/groups/{group_id}/mute` | 禁言/解禁（body：`user_id`、`mute_seconds`；`0` 解禁） |
+| POST | `/groups/{group_id}/transfer` | 转让群主（body：`new_owner_id`） |
+| POST | `/groups/{group_id}/roles` | 设置管理员（body：`user_id`、`role=Admin\|Member`） |
 | PUT | `/profiles/{user_id}` | 改资料 |
+
+`POST /messages/group` body：`from`、`group_id`、`type`、`content`、`client_msg_id?`。  
+`POST /messages/revoke`：先按 C2C 强制撤回，未命中再试群消息；可选 body `chat_type=c2c|group`。
 
 ### 4.4 推送与审核
 
@@ -705,8 +716,25 @@ X-Admin-Sig: {hex_hmac_sha256}
 
 | Method | Path | 说明 |
 | --- | --- | --- |
-| GET/PUT | `/apps/{sdk_app_id}/config` | 功能开关、保留天数、密钥轮换等（非超管强制校验与 `X-SDK-App-Id` 一致） |
-| PUT | `/apps/{sdk_app_id}/callback` | 回调 URL、密钥版本与事件订阅 |
+| GET/PUT | `/apps/{sdk_app_id}/config` | 功能开关、保留天数、多端登录策略等（强制 `path.sdk_app_id == X-SDK-App-Id`）；落库 `im_app_configs` |
+| GET | `/apps/{sdk_app_id}/callback` | 回读当前回调配置（`secret` 脱敏） |
+| PUT | `/apps/{sdk_app_id}/callback` | 回调 URL、密钥版本与事件订阅（进程内热更新；可与 config 中 callback 字段联动） |
+
+`GET/PUT /apps/{sdk_app_id}/config` 主体字段：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "multi_login_policy": "kick_same_platform",
+  "retention_days": 180,
+  "feature_flags": { "read_receipt": true, "moderation": true, "desk": false, "av": true },
+  "updated_at": "2026-01-01T00:00:00Z"
+}
+```
+
+- `multi_login_policy`：`kick_same_platform` / `allow_multi` / `kick_all`；PUT 后热覆盖 Auth 运行时策略。
+- `retention_days`：先存库；按 `expire_at` 清理任务可后续增强。
+- 一期不做密钥轮换 KMS 写入；密钥仍走 YAML / 环境变量。
 
 ### 4.6 Desk 管理与坐席
 

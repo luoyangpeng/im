@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"im/internal/admin"
+	"im/internal/appconfig"
 	"im/internal/auth"
 	"im/internal/avsignal"
 	"im/internal/bridge"
@@ -213,6 +217,11 @@ func Run(cfg *config.Config, opt Options) error {
 	adminHandler.SetPushDeviceAdmin(pushSvc)
 	adminHandler.SetModerationAdmin(modSvc)
 	adminHandler.SetCampaignAdmin(pushSvc)
+	adminHandler.SetGroupAdmin(groupSvc)
+	appCfgStore := appconfig.NewStore(db)
+	appCfgSvc := appconfig.New(cfg, appCfgStore, logger)
+	appCfgSvc.SetMultiLoginOverride(authSvc)
+	adminHandler.SetAppConfigAdmin(appCfgSvc)
 	deskHandler := desk.NewHandler(cfg, deskSvc, adminStore, logger, counters)
 
 	var txSender bridge.TencentSender
@@ -304,6 +313,7 @@ func Run(cfg *config.Config, opt Options) error {
 	if cfg.Bridge.Enabled {
 		mux.HandleFunc("/v1/bridge/tencent/callback", bridgeSvc.ServeTencentCallback)
 	}
+	mountAdminUI(mux, cfg.Admin.UIDir, logger)
 
 	httpServer := &http.Server{
 		Addr:         cfg.Server.HTTPAddr,
@@ -448,4 +458,48 @@ func advertiseGRPCAddr(addr string) string {
 		return net.JoinHostPort("127.0.0.1", port)
 	}
 	return addr
+}
+
+// mountAdminUI 在存在构建产物时托管 S13 管理后台静态页（/admin/），并对前端路由做 SPA fallback。
+func mountAdminUI(mux *http.ServeMux, uiDir string, logger *slog.Logger) {
+	uiDir = strings.TrimSpace(uiDir)
+	if uiDir == "" {
+		return
+	}
+	abs, err := filepath.Abs(uiDir)
+	if err != nil {
+		logger.Warn("admin ui resolve failed", "ui_dir", uiDir, "err", err)
+		return
+	}
+	st, err := os.Stat(abs)
+	if err != nil || !st.IsDir() {
+		logger.Info("admin ui skipped", "ui_dir", abs, "err", err)
+		return
+	}
+	indexPath := filepath.Join(abs, "index.html")
+	if _, err := os.Stat(indexPath); err != nil {
+		logger.Warn("admin ui missing index.html", "ui_dir", abs, "err", err)
+		return
+	}
+	mux.HandleFunc("/admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+	})
+	mux.HandleFunc("/admin/", func(w http.ResponseWriter, r *http.Request) {
+		rel := strings.TrimPrefix(r.URL.Path, "/admin/")
+		if rel == "" {
+			http.ServeFile(w, r, indexPath)
+			return
+		}
+		candidate := filepath.Clean(filepath.Join(abs, filepath.FromSlash(rel)))
+		if !strings.HasPrefix(candidate, abs+string(os.PathSeparator)) && candidate != abs {
+			http.NotFound(w, r)
+			return
+		}
+		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+			http.ServeFile(w, r, candidate)
+			return
+		}
+		http.ServeFile(w, r, indexPath)
+	})
+	logger.Info("admin ui mounted", "path", "/admin/", "ui_dir", abs)
 }

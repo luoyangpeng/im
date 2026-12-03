@@ -7,7 +7,7 @@
 ## 1. 项目概览与架构边界
 
 - **语言与依赖**：Go（最低兼容 Go 1.22+，当前以 `go.mod` 为准）、MySQL 8.0、Redis 7。
- - **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S12、S14–S16（含 S9 Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick，S11 内容审核，S12 音视频通话信令，S14 Desk 人工 MVP，S15 Desk Bot FAQ，S16 运营推送与多接入发现）。S0–S7 采用 `cmd/im` 单进程多 package 装配；S9 起可按 `cmd/conn`、`cmd/worker` 拆分进程。
+ - **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S16（含 S9 Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick，S11 内容审核，S12 音视频通话信令，S13 管理后台企业级一期 Vue3+Element Plus，S14 Desk 人工 MVP，S15 Desk Bot FAQ，S16 运营推送与多接入发现）。S0–S7 采用 `cmd/im` 单进程多 package 装配；S9 起可按 `cmd/conn`、`cmd/worker` 拆分进程。
 - **核心目录与依赖方向**：
  - `cmd/im/`：单体装配入口（Composition Root，委托 `internal/app`），仅负责初始化依赖、装配业务域与优雅停机，**不包含核心业务逻辑**。
  - `cmd/conn/`：接入层进程（WebSocket + 对内 gRPC `RoutePush`/`Kick`，须配置 `server.grpc_addr`）。
@@ -18,6 +18,7 @@
   - `internal/<domain>/`：业务领域包（如 `gateway`、`auth`、`c2c` 等）；典型文件组织为 `service.go`、`store.go`、`*_test.go`。
   - `migrations/`：版本化 MySQL SQL 迁移脚本（通过 `embed.FS` 打包进二进制）。
   - `configs/`：YAML 配置示例；`deploy/`：Docker Compose 与 systemd 清单；`scripts/`：`usersig` 签发工具与 `e2e` 验收脚本。
+  - `web/admin/`：S13 管理后台 SPA（构建后可由 `admin.ui_dir` 托管到 `/admin/`）。
 - **解耦规则**：
   - 跨业务域调用必须通过**调用方定义的最小接口**解耦（如 `c2c.Pusher` 由 `gateway.Server` 实现并在 `cmd/im` 注入），严禁循环依赖。
   - 禁止创建泛化大杂烩包（如 `util`、`common`、`helper`、`base`）。

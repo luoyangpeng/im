@@ -489,23 +489,23 @@ MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。
 
 - `desk_session_notes`：存储坐席内部备注（不下发给终端用户），字段含 `sdk_app_id`、`session_id`、`agent_id`、`content`、`created_at`；索引 `{sdk_app_id, session_id, created_at}`（后续切片）。
 
-### 3.16 app_configs（应用配置与多版本密钥）
+### 3.16 app_configs（应用配置；S13 增强落地）
+
+表名：`im_app_configs`（迁移 `00014_create_app_configs.sql`）。
 
 ```json
 {
   "sdk_app_id": "10001",
-  "secrets": [
-    { "kid": "k_2026_01", "secret_enc": "...", "status": "active|grace|revoked", "expire_at": null }
-  ],
   "multi_login_policy": "kick_same_platform",
   "retention_days": 180,
-  "feature_flags": { "read_receipt": true, "moderation": true, "desk": false },
-  "callback": { "url": "https://...", "events": ["BeforeSendMsg"], "timeout_ms": 2000, "fail_mode": "open", "secret_kid": "cb_2026_01" },
+  "feature_flags": { "read_receipt": true, "moderation": true, "desk": false, "av": true },
   "updated_at": "ISODate"
 }
 ```
 
-索引：`unique(sdk_app_id)`。密钥密文由 KMS 加密后存储。
+- 索引：`unique(sdk_app_id)`。
+- Admin：`GET/PUT /v1/admin/apps/{sdk_app_id}/config`；`multi_login_policy` 热覆盖 Auth 进程内策略。
+- 回调仍由 `callback.Dispatcher` 进程内 map + `PUT/GET .../callback` 管理；完整密钥多版本 / KMS 轮换留后续。
 
 ### 3.17 moderation_strategies / moderation_words / moderation_hits（S11 落地）
 

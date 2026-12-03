@@ -215,10 +215,11 @@ docs/architecture/
 
 | 项 | 内容 |
 | --- | --- |
-| 目录 | 独立前端仓库或 `web/admin`（非 Go 后端） |
-| 实现 | 登录、应用配置、用户/消息/群运维、审核台、基础统计 |
-| 依赖 | S7、S11 API |
-| 验收 | 运营可完成代发、撤回、封禁、改词库 |
+| 目录 | `web/admin`（Vue 3 + Element Plus + Vue Router + Pinia）；服务端可选托管 `admin.ui_dir` → `/admin/` |
+| 实现 | 企业级壳：应用配置/回调、账号、C2C+群消息运维、群组运维、审核、运营推送；AdminSig 直连 |
+| 依赖 | S6/S7、S10、S11、S16 API；群组 Admin REST + `im_app_configs` |
+| 验收 | 运营可完成代发、撤回、封禁、改词库；可建群/解散/加减员；可读写应用功能配置 |
+| 子进度 | **S13 企业级一期**：Element Plus 控制台 + 群组 Admin API + 应用配置 API；RBAC/BFF/统计/Desk UI 留后续 |
 
 ### S14 Desk 人工 MVP
 
@@ -265,9 +266,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现。下一优先 S13 管理后台 UI，或 S16 跨机房热备实操与离线厂商通道增强。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S13 管理后台企业级一期（Vue3+Element Plus + 群组/应用配置 Admin）→ S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现。下一优先可增强 S13（RBAC/BFF/统计）、Desk 坐席 Web、或 S16 跨机房热备实操与离线厂商通道。**
 
-完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、智能客服 Bot+人工进线/排队/坐席代发、全员/标签运营推送（独立 topic）、多区域接入地址发现、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、企业级管理后台（账号/消息/群组/应用配置/审核/推送）、智能客服 Bot+人工进线/排队/坐席代发、全员/标签运营推送（独立 topic）、多区域接入地址发现、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -285,7 +286,7 @@ docs/architecture/
 [x] S10 多群类型（Public 审批 / Meeting 入群前历史 / AVChatRoom 弱持久广播 / role.set / transfer）
 [x] S11 审核（同步敏感词 / 异步多媒体撤回 / Admin 词库与命中）
 [x] S12 音视频信令（av.* 通话状态机 / MediaAdapter mock / 分布式超时；room.* 后续）
-[ ] S13 管理后台 UI
+[x] S13 管理后台 UI（Vue3+Element Plus：账号/消息/群组/应用配置/审核/推送；RBAC/BFF/统计后续）
 [x] S14 Desk 人工（会话状态机 / 技能组排队 / 坐席 REST 回复走 C2C；Bot/工单后续）
 [x] S15 Desk Bot（欢迎语 / FAQ / 知识库关键词 / 转人工规则 / im.desk.bot；RAG/LLM 后续）
 [x] S16 多机房 / 运营推送（标签与全员 Campaign + im.push.campaign + 接入地址发现；跨机房热备实操后续）

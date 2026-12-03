@@ -151,6 +151,14 @@ flowchart LR
 - 控制台不直连数据库，统一走 Admin REST，保证权限与审计一致
 - 客户业务后台同样调用 Admin REST，行为与控制台等价（能力受密钥权限约束）
 
+### 11.1 S13 落地说明（企业级一期）
+
+- 前端目录：`web/admin`（**Vue 3 + Element Plus + Vue Router + Pinia**），浏览器侧计算 AdminSig 后调用 `/v1/admin/*`；`base: /admin/`。
+- 本地联调：`pnpm dev`（代理到 IM `:8080`）；生产构建产物可由 `admin.ui_dir` 托管到 `GET /admin/`（需 SPA fallback）。
+- 页面：概览、应用配置（功能开关 / 多端登录 / 保留天数 / 回调）、账号、消息（C2C+群发/历史/撤回）、群组运维、内容审核、运营推送、连接设置。
+- 后端一期补齐：群组 Admin REST、`im_app_configs` + `GET/PUT .../config`、`GET .../callback`。
+- 未纳入本期：企业 SSO、完整 RBAC、独立 BFF 代签、统计大盘、人审队列、Desk 坐席工作台 UI、密钥 KMS 轮换。
+
 ## 12. 非功能要求
 
 - 管理端 HTTPS，生产关闭默认口令

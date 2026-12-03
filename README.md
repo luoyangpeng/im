@@ -90,6 +90,14 @@ Compose 内 `im` 服务通过环境变量覆盖 MySQL/Redis 地址。
 {"ver":1,"cmd":"c2c.send","req_id":"2","sdk_app_id":"10001","body":{"to":"u_b","type":1,"content":{"text":"hi"},"client_msg_id":"c1"}}
 ```
 
+## 管理后台
+
+```bash
+cd web/admin && pnpm install && pnpm dev
+```
+
+打开 `http://127.0.0.1:5173/admin/`（Vue 3 + Element Plus）。生产构建：`pnpm build`，由 `admin.ui_dir` 托管到 `/admin/`。详见 [web/admin/README.md](web/admin/README.md)。
+
 ## 联调
 
 ```bash

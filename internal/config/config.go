@@ -190,6 +190,8 @@ type AdminConfig struct {
 	Secrets  map[string]map[string]string `yaml:"secrets"`   // sdk_app_id -> key_id -> admin_secret
 	MaxSkew  time.Duration                `yaml:"max_skew"`  // 允许的客户端时钟偏差，默认 5m
 	NonceTTL time.Duration                `yaml:"nonce_ttl"` // Nonce 防重放 Redis TTL，默认 5m
+	// UIDir 为管理后台静态资源目录（如 web/admin/dist）；为空或目录不存在时不托管。
+	UIDir string `yaml:"ui_dir"`
 }
 
 // CallbackConfig 定义业务后台事件回调参数（BeforeSendMsg / AfterSendMsg）。
