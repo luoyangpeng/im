@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	queueKeyFmt   = "desk:queue:%s:%s"   // desk:queue:{sdk_app_id}:{skill_group_id}
-	agentKeyFmt   = "desk:agent:%s:%s"   // desk:agent:{sdk_app_id}:{agent_id}
-	sessionKeyFmt = "desk:session:%s:%s" // desk:session:{sdk_app_id}:{session_id}
+	queueKeyFmt   = "desk:queue:%s:%s"    // desk:queue:{sdk_app_id}:{skill_group_id}
+	agentKeyFmt   = "desk:agent:%s:%s"    // desk:agent:{sdk_app_id}:{agent_id}
+	sessionKeyFmt = "desk:session:%s:%s"  // desk:session:{sdk_app_id}:{session_id}
+	botMissKeyFmt = "desk:bot:miss:%s:%s" // desk:bot:miss:{sdk_app_id}:{session_id}
 )
 
 // DataStore 定义 Desk 持久化与排队热路径最小接口。
@@ -36,6 +37,13 @@ type DataStore interface {
 	ListSessions(ctx context.Context, sdkAppID, userID, agentID, state string, limit int) ([]*Session, error)
 	ListSessionsByAgentState(ctx context.Context, sdkAppID, agentID, state string, limit int) ([]*Session, error)
 
+	UpsertBot(ctx context.Context, b *Bot) error
+	GetBot(ctx context.Context, sdkAppID, botID string) (*Bot, error)
+	ListBots(ctx context.Context, sdkAppID string, limit int) ([]*Bot, error)
+
+	UpsertKnowledgeDoc(ctx context.Context, d *KnowledgeDoc) error
+	ListKnowledgeDocs(ctx context.Context, sdkAppID, botID, status string, limit int) ([]*KnowledgeDoc, error)
+
 	Enqueue(ctx context.Context, sdkAppID, skillGroupID, sessionID string, joinedAt time.Time) error
 	Dequeue(ctx context.Context, sdkAppID, skillGroupID, sessionID string) error
 	QueuePosition(ctx context.Context, sdkAppID, skillGroupID, sessionID string) (int, error)
@@ -47,6 +55,8 @@ type DataStore interface {
 	DeleteSessionCache(ctx context.Context, sdkAppID, sessionID string) error
 	IncrAgentConcurrent(ctx context.Context, sdkAppID, agentID string, delta int64, ttl time.Duration) (int64, error)
 	GetAgentConcurrent(ctx context.Context, sdkAppID, agentID string) (int64, error)
+	IncrBotMiss(ctx context.Context, sdkAppID, sessionID string, ttl time.Duration) (int64, error)
+	ResetBotMiss(ctx context.Context, sdkAppID, sessionID string) error
 }
 
 // Store 基于 MySQL + Redis 实现 Desk 存储。
@@ -502,6 +512,218 @@ func (s *Store) GetAgentConcurrent(ctx context.Context, sdkAppID, agentID string
 		return 0, nil
 	}
 	return n, nil
+}
+
+// IncrBotMiss 递增会话 FAQ 连续未命中次数。
+func (s *Store) IncrBotMiss(ctx context.Context, sdkAppID, sessionID string, ttl time.Duration) (int64, error) {
+	key := fmt.Sprintf(botMissKeyFmt, sdkAppID, sessionID)
+	n, err := s.rdb.Incr(ctx, key).Result()
+	if err != nil {
+		return 0, fmt.Errorf("incr bot miss: %w", err)
+	}
+	_ = s.rdb.Expire(ctx, key, ttl).Err()
+	return n, nil
+}
+
+// ResetBotMiss 清零会话 FAQ 未命中计数。
+func (s *Store) ResetBotMiss(ctx context.Context, sdkAppID, sessionID string) error {
+	key := fmt.Sprintf(botMissKeyFmt, sdkAppID, sessionID)
+	if err := s.rdb.Del(ctx, key).Err(); err != nil {
+		return fmt.Errorf("reset bot miss: %w", err)
+	}
+	return nil
+}
+
+// UpsertBot 幂等写入机器人配置。
+func (s *Store) UpsertBot(ctx context.Context, b *Bot) error {
+	faqRaw, err := json.Marshal(b.FAQ)
+	if err != nil {
+		return fmt.Errorf("marshal faq: %w", err)
+	}
+	if b.FAQ == nil {
+		faqRaw = []byte("[]")
+	}
+	trRaw, err := json.Marshal(b.TransferRules)
+	if err != nil {
+		return fmt.Errorf("marshal transfer rules: %w", err)
+	}
+	enabled := 0
+	if b.Enabled {
+		enabled = 1
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO im_desk_bots (
+  sdk_app_id, bot_id, name, welcome, faq_json, transfer_rules_json,
+  prompt_version, llm_quota_daily, enabled, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+  name=VALUES(name), welcome=VALUES(welcome), faq_json=VALUES(faq_json),
+  transfer_rules_json=VALUES(transfer_rules_json), prompt_version=VALUES(prompt_version),
+  llm_quota_daily=VALUES(llm_quota_daily), enabled=VALUES(enabled), updated_at=VALUES(updated_at)`,
+		b.SDKAppID, b.BotID, b.Name, b.Welcome, string(faqRaw), string(trRaw),
+		b.PromptVersion, b.LLMQuotaDaily, enabled, b.CreatedAt, b.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert bot: %w", err)
+	}
+	return nil
+}
+
+// GetBot 按 ID 读取机器人；不存在返回 nil, nil。
+func (s *Store) GetBot(ctx context.Context, sdkAppID, botID string) (*Bot, error) {
+	row := s.db.QueryRowContext(ctx, `
+SELECT sdk_app_id, bot_id, name, welcome, faq_json, transfer_rules_json,
+       prompt_version, llm_quota_daily, enabled, created_at, updated_at
+FROM im_desk_bots WHERE sdk_app_id=? AND bot_id=? LIMIT 1`, sdkAppID, botID)
+	b, err := scanBot(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get bot: %w", err)
+	}
+	return b, nil
+}
+
+// ListBots 列举应用下机器人配置。
+func (s *Store) ListBots(ctx context.Context, sdkAppID string, limit int) ([]*Bot, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT sdk_app_id, bot_id, name, welcome, faq_json, transfer_rules_json,
+       prompt_version, llm_quota_daily, enabled, created_at, updated_at
+FROM im_desk_bots WHERE sdk_app_id=? ORDER BY updated_at DESC LIMIT ?`, sdkAppID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list bots: %w", err)
+	}
+	defer rows.Close()
+	out := make([]*Bot, 0)
+	for rows.Next() {
+		b, err := scanBot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list bots rows: %w", err)
+	}
+	return out, nil
+}
+
+// UpsertKnowledgeDoc 幂等写入知识文档。
+func (s *Store) UpsertKnowledgeDoc(ctx context.Context, d *KnowledgeDoc) error {
+	kwRaw, err := json.Marshal(d.Keywords)
+	if err != nil {
+		return fmt.Errorf("marshal keywords: %w", err)
+	}
+	if d.Keywords == nil {
+		kwRaw = []byte("[]")
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO im_desk_knowledge_docs (
+  sdk_app_id, doc_id, bot_id, title, keywords_json, content, source, status, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+  bot_id=VALUES(bot_id), title=VALUES(title), keywords_json=VALUES(keywords_json),
+  content=VALUES(content), source=VALUES(source), status=VALUES(status), updated_at=VALUES(updated_at)`,
+		d.SDKAppID, d.DocID, d.BotID, d.Title, string(kwRaw), d.Content, d.Source, d.Status, d.CreatedAt, d.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert knowledge: %w", err)
+	}
+	return nil
+}
+
+// ListKnowledgeDocs 按机器人列举知识文档；status 为空则不过滤。
+func (s *Store) ListKnowledgeDocs(ctx context.Context, sdkAppID, botID, status string, limit int) ([]*KnowledgeDoc, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if status != "" {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT sdk_app_id, doc_id, bot_id, title, keywords_json, content, source, status, created_at, updated_at
+FROM im_desk_knowledge_docs
+WHERE sdk_app_id=? AND bot_id=? AND status=?
+ORDER BY updated_at DESC LIMIT ?`, sdkAppID, botID, status, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT sdk_app_id, doc_id, bot_id, title, keywords_json, content, source, status, created_at, updated_at
+FROM im_desk_knowledge_docs
+WHERE sdk_app_id=? AND bot_id=?
+ORDER BY updated_at DESC LIMIT ?`, sdkAppID, botID, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list knowledge: %w", err)
+	}
+	defer rows.Close()
+	out := make([]*KnowledgeDoc, 0)
+	for rows.Next() {
+		d, err := scanKnowledge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list knowledge rows: %w", err)
+	}
+	return out, nil
+}
+
+type botScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanBot(row botScanner) (*Bot, error) {
+	var (
+		b       Bot
+		faqRaw  string
+		trRaw   string
+		enabled int
+	)
+	if err := row.Scan(
+		&b.SDKAppID, &b.BotID, &b.Name, &b.Welcome, &faqRaw, &trRaw,
+		&b.PromptVersion, &b.LLMQuotaDaily, &enabled, &b.CreatedAt, &b.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	b.Enabled = enabled == 1
+	if strings.TrimSpace(faqRaw) != "" {
+		if err := json.Unmarshal([]byte(faqRaw), &b.FAQ); err != nil {
+			return nil, fmt.Errorf("unmarshal faq: %w", err)
+		}
+	}
+	if strings.TrimSpace(trRaw) != "" {
+		if err := json.Unmarshal([]byte(trRaw), &b.TransferRules); err != nil {
+			return nil, fmt.Errorf("unmarshal transfer rules: %w", err)
+		}
+	}
+	return &b, nil
+}
+
+func scanKnowledge(row botScanner) (*KnowledgeDoc, error) {
+	var (
+		d     KnowledgeDoc
+		kwRaw string
+	)
+	if err := row.Scan(
+		&d.SDKAppID, &d.DocID, &d.BotID, &d.Title, &kwRaw, &d.Content,
+		&d.Source, &d.Status, &d.CreatedAt, &d.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(kwRaw) != "" {
+		if err := json.Unmarshal([]byte(kwRaw), &d.Keywords); err != nil {
+			return nil, fmt.Errorf("unmarshal keywords: %w", err)
+		}
+	}
+	return &d, nil
 }
 
 func marshalExtra(extra map[string]any) (any, error) {

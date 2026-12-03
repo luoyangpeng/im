@@ -2880,6 +2880,7 @@ docs/architecture/
 | 实现 | 欢迎语 + FAQ；再接 RAG/LLM Adapter；转人工规则 |
 | 接口 | Bot 配置 REST；MQ `im.desk.bot` |
 | 验收 | FAQ 能答；失败或点击可转人工（回到 S14 路径） |
+| 子进度 | **S15 已完成（L1/L2）**：欢迎语 + FAQ/知识库关键词 + 转人工规则 + `im.desk.bot`；RAG/LLM 后续 |
 
 #### S16 多机房 / 运营推送
 
@@ -2922,6 +2923,6 @@ docs/architecture/
 [ ] S12 音视频信令
 [ ] S13 管理后台 UI
 [ ] S14 Desk 人工
-[ ] S15 Desk Bot
+[x] S15 Desk Bot
 [ ] S16 多机房 / 运营推送
 ```

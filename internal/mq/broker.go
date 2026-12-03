@@ -13,6 +13,8 @@ const (
 	TopicCallback = "im.callback"
 	// TopicMsgAudit 为异步内容审核逻辑 topic。
 	TopicMsgAudit = "im.msg.audit"
+	// TopicDeskBot 为 Desk 机器人异步回复逻辑 topic。
+	TopicDeskBot = "im.desk.bot"
 )
 
 // Envelope 为跨 topic 统一消息信封，序列化进 Stream 字段。
@@ -62,6 +64,18 @@ type MsgAuditPayload struct {
 	MsgID     string         `json:"msg_id"`
 	FromID    string         `json:"from_id"`
 	TargetID  string         `json:"target_id"` // 单聊对端或群 ID
+	MsgType   int            `json:"msg_type"`
+	Content   map[string]any `json:"content"`
+	CreatedAt string         `json:"created_at"` // RFC3339 UTC
+}
+
+// DeskBotPayload 为 im.desk.bot 的业务载荷（用户发往虚拟客服号后的 Bot 任务）。
+type DeskBotPayload struct {
+	SessionID string         `json:"session_id"`
+	BotID     string         `json:"bot_id"`
+	UserID    string         `json:"user_id"`
+	ImPeerID  string         `json:"im_peer_id"`
+	MsgID     string         `json:"msg_id"`
 	MsgType   int            `json:"msg_type"`
 	Content   map[string]any `json:"content"`
 	CreatedAt string         `json:"created_at"` // RFC3339 UTC

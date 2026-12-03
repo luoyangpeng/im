@@ -164,23 +164,27 @@ av:
   provider: mock
 
 desk:
-  # S14 智能客服人工 MVP；关闭后 desk.* 与 /v1/desk 返回 6007
+  # S14/S15 智能客服；关闭后 desk.* 与 /v1/desk 返回 6007
   enabled: true
   # 默认虚拟客服服务号（技能组未配置时回退）
   default_im_peer_id: "desk_svc_support"
   # 默认技能组 ID
   default_skill_group: "sg_support"
+  # 默认机器人 ID（S15）
+  default_bot_id: "bot_default"
   # Redis 会话热状态兜底 TTL
   session_ttl: 24h
   # 默认排队超时秒数
   queue_timeout_sec: 300
   # 单技能组排队上限
   max_queue_size: 500
-  # 进线是否跳过 Bot 直接排队（人工 MVP）
+  # 进线是否跳过 Bot 直接排队（可被 desk.session.start 的 with_bot 覆盖）
   skip_bot_on_start: true
+  # FAQ 连续未命中转人工默认阈值
+  faq_miss_threshold: 2
 
 mq:
-  # S9c/S11：启用 Redis Streams 承接 im.msg.push / im.callback / im.msg.audit
+  # S9c/S11/S15：启用 Redis Streams 承接 im.msg.push / im.callback / im.msg.audit / im.desk.bot
   enabled: true
   driver: redis_streams
   maxlen: 100000
@@ -190,6 +194,7 @@ mq:
   topic_msg_push: "im.msg.push"
   topic_callback: "im.callback"
   topic_msg_audit: "im.msg.audit"
+  topic_desk_bot: "im.desk.bot"
 
 worker:
   # cmd/im 同进程是否启动 MQ 消费协程（独立 cmd/worker 始终消费）
@@ -197,9 +202,11 @@ worker:
   consumer_push: "push-1"
   consumer_callback: "callback-1"
   consumer_audit: "audit-1"
+  consumer_desk_bot: "desk-bot-1"
   group_push: "cg-push"
   group_callback: "cg-callback"
   group_audit: "cg-audit"
+  group_desk_bot: "cg-desk-bot"
 
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）

@@ -96,6 +96,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut && relPath == "/agent/presence":
 		body, code := h.svc.SetAgentPresence(ctx, sdkAppID, rawBody)
 		h.writeBiz(w, code, body)
+	case r.Method == http.MethodPost && relPath == "/bots":
+		body, code := h.svc.UpsertBot(ctx, sdkAppID, rawBody)
+		h.writeBiz(w, code, body)
+	case r.Method == http.MethodGet && relPath == "/bots":
+		body, code := h.svc.GetBots(ctx, sdkAppID, r.URL.Query().Get("bot_id"))
+		h.writeBiz(w, code, body)
+	case r.Method == http.MethodPost && relPath == "/knowledge":
+		body, code := h.svc.UpsertKnowledge(ctx, sdkAppID, rawBody)
+		h.writeBiz(w, code, body)
+	case r.Method == http.MethodGet && relPath == "/knowledge":
+		body, code := h.svc.ListKnowledge(ctx, sdkAppID, r.URL.Query().Get("bot_id"))
+		h.writeBiz(w, code, body)
 	default:
 		h.writeResp(w, http.StatusNotFound, errcode.AuthUnknownCommand, "unknown desk endpoint", nil)
 	}

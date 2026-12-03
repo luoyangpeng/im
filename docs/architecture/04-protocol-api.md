@@ -545,11 +545,13 @@ S12 落地 **1v1/多人通话信令**（`av.*`）；会议房间 `room.*` 为后
 
 | cmd | 说明 |
 | --- | --- |
-| `desk.session.start` | 发起咨询；指定渠道 / 技能组 / 附加业务字段。人工 MVP 可跳过 Bot，直接进入 `queuing` 并尝试自动分配 |
+| `desk.session.start` | 发起咨询；指定渠道 / 技能组 / 附加业务字段。默认受 `desk.skip_bot_on_start` 控制；body 可传 `with_bot=true` 强制进入 `bot_serving` 并下发欢迎语 |
 | `desk.session.close` | 用户结束会话 |
 | `desk.transfer.human` | 请求转人工（从 `bot_serving`/`created` 进入排队；已在排队/接待中则返回当前状态） |
 | `desk.rate` | 满意度评价（会话需已 `closed`；`score` 为 1–5） |
-| `push.desk.session` | 下行：`event`=`queued`/`assigned`/`closed`；含 `session_id`、`queue_pos`、`agent_id`、`display_name`、`im_peer_id` 等 |
+| `push.desk.session` | 下行：`event`=`bot_serving`/`queued`/`assigned`/`closed`；含 `session_id`、`bot_id`、`queue_pos`、`agent_id`、`display_name`、`im_peer_id` 等 |
+
+Bot 路径：用户在 `bot_serving` 期间向虚拟客服号发 C2C 文本 → Desk 经 `AfterSend` 投递 `im.desk.bot` → Worker 按 FAQ/知识库关键词回复（`content.bot_id`/`session_id`）；命中转人工词或 FAQ 连续未命中达阈值则进入排队。
 
 坐席侧主要走 HTTPS（工作台 `/v1/desk/*`，AdminSig），实时消息仍通过 IM 登录后的 `push.c2c.msg` 接收。详见 [11-desk.md](./11-desk.md)。
 
@@ -667,8 +669,10 @@ Base：`/v1/desk`（鉴权同 Admin REST：AdminSig + Nonce）
 | POST | `/sessions/{id}/reply` | 坐席回复（服务端以会话 `im_peer_id` 代发 C2C；content 携带 `session_id`/`agent_id`） |
 | GET | `/agent/queue` | 坐席拉取排队与进行中会话（query：`agent_id`） |
 | PUT | `/agent/presence` | 坐席置忙 / 置闲 / 离线（`ready`/`busy`/`offline`）；置 `ready` 时尝试自动接单 |
-| POST | `/bots` | 配置机器人与欢迎语（S15） |
-| POST | `/knowledge` | 知识库文档导入（S15） |
+| POST | `/bots` | 创建/更新机器人（欢迎语、FAQ、转人工规则；S15） |
+| GET | `/bots` | 查询机器人列表或按 `bot_id` 查询单个（query：`bot_id` 可选） |
+| POST | `/knowledge` | 知识库文档导入（标题/关键词/正文；状态默认 `indexed`；S15） |
+| GET | `/knowledge` | 按 `bot_id` 列举知识文档（query：`bot_id` 必填） |
 | GET/POST | `/tickets` | 工单查询与流转（后续） |
 | GET | `/stats` | 接通率、首响、满意度等（后续） |
 

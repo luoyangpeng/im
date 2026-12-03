@@ -1159,6 +1159,109 @@ func main() {
 	}
 	fmt.Println("[ok] S14: desk start / assign / reply / close / rate")
 
+	// S15: Desk Bot 欢迎语 → FAQ 答复 → 转人工
+	st, out = adminRequest(http.MethodPost, "/v1/desk/bots", map[string]any{
+		"bot_id":  "bot_default",
+		"name":    "E2E机器人",
+		"welcome": "您好，我是机器人",
+		"faq": []map[string]any{
+			{"keywords": []string{"退货"}, "answer": "支持七天无理由退货"},
+		},
+		"transfer_rules": map[string]any{
+			"keywords":           []string{"人工", "转人工"},
+			"faq_miss_threshold": 3,
+			"fallback_reply":     "请换个问法",
+		},
+		"enabled": true,
+	})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("desk upsert bot failed: status=%d body=%v", st, out))
+	}
+	st, out = adminRequest(http.MethodPost, "/v1/desk/knowledge", map[string]any{
+		"bot_id":   "bot_default",
+		"title":    "运费说明",
+		"keywords": []string{"运费"},
+		"content":  "满99包邮",
+		"source":   "api",
+	})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("desk upsert knowledge failed: status=%d body=%v", st, out))
+	}
+	st, out = adminRequest(http.MethodGet, "/v1/desk/bots?bot_id=bot_default", nil)
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("desk get bot failed: status=%d body=%v", st, out))
+	}
+
+	botStartID := uuid.NewString()
+	send(a2, frame{Cmd: "desk.session.start", ReqID: botStartID, Body: json.RawMessage(`{"channel":"app","with_bot":true}`)})
+	botStartAck := readUntil(a2, func(f frame) bool { return f.Cmd == "desk.session.start" && f.ReqID == botStartID })
+	if botStartAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk.session.start with_bot failed: %d %s", botStartAck.codeVal(), botStartAck.Msg))
+	}
+	var botStartResp struct {
+		SessionID string `json:"session_id"`
+		ImPeerID  string `json:"im_peer_id"`
+		State     string `json:"state"`
+		BotID     string `json:"bot_id"`
+	}
+	must(json.Unmarshal(botStartAck.Body, &botStartResp))
+	if botStartResp.SessionID == "" || botStartResp.State != "bot_serving" || botStartResp.BotID != "bot_default" {
+		panic(fmt.Sprintf("desk bot start resp incomplete: %s", string(botStartAck.Body)))
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.desk.session" })
+	welcomePush := readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	var welcomeBody map[string]any
+	must(json.Unmarshal(welcomePush.Body, &welcomeBody))
+	if content, _ := welcomeBody["content"].(map[string]any); content == nil || content["text"] != "您好，我是机器人" {
+		panic(fmt.Sprintf("desk bot welcome missing: %s", string(welcomePush.Body)))
+	}
+
+	faqSendID := uuid.NewString()
+	faqBody, _ := json.Marshal(map[string]any{
+		"to": botStartResp.ImPeerID, "type": 1,
+		"content": map[string]any{"text": "我想退货"}, "client_msg_id": "desk_bot_faq_" + uuid.NewString(),
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: faqSendID, Body: faqBody})
+	faqAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == faqSendID })
+	if faqAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk bot c2c.send failed: %d", faqAck.codeVal()))
+	}
+	faqReply := readUntil(a2, func(f frame) bool {
+		if f.Cmd != "push.c2c.msg" {
+			return false
+		}
+		var body map[string]any
+		if json.Unmarshal(f.Body, &body) != nil {
+			return false
+		}
+		content, _ := body["content"].(map[string]any)
+		return content != nil && content["text"] == "支持七天无理由退货" && content["bot_id"] == "bot_default"
+	})
+	_ = faqReply
+
+	botTransferID := uuid.NewString()
+	botTransferBody, _ := json.Marshal(map[string]any{"session_id": botStartResp.SessionID})
+	send(a2, frame{Cmd: "desk.transfer.human", ReqID: botTransferID, Body: botTransferBody})
+	botTransferAck := readUntil(a2, func(f frame) bool { return f.Cmd == "desk.transfer.human" && f.ReqID == botTransferID })
+	if botTransferAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk.transfer.human failed: %d", botTransferAck.codeVal()))
+	}
+	var botTransferResp struct {
+		State string `json:"state"`
+	}
+	must(json.Unmarshal(botTransferAck.Body, &botTransferResp))
+	if botTransferResp.State != "queuing" && botTransferResp.State != "agent_serving" {
+		panic(fmt.Sprintf("desk transfer state unexpected: %s", string(botTransferAck.Body)))
+	}
+	botCloseID := uuid.NewString()
+	botCloseBody, _ := json.Marshal(map[string]any{"session_id": botStartResp.SessionID})
+	send(a2, frame{Cmd: "desk.session.close", ReqID: botCloseID, Body: botCloseBody})
+	botCloseAck := readUntil(a2, func(f frame) bool { return f.Cmd == "desk.session.close" && f.ReqID == botCloseID })
+	if botCloseAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk bot close failed: %d", botCloseAck.codeVal()))
+	}
+	fmt.Println("[ok] S15: desk bot welcome / FAQ / transfer human")
+
 	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
 	deadline := time.Now().Add(5 * time.Second)
 	var mqPublishOK float64

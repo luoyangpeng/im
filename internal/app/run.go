@@ -196,6 +196,8 @@ func Run(cfg *config.Config, opt Options) error {
 		cbDispatcher.SetBroker(broker)
 		c2cSvc.SetMsgPushPublisher(&c2c.MQMsgPushPublisher{Broker: broker, Topic: cfg.MQ.TopicMsgPush})
 		modSvc.SetBroker(broker)
+		deskSvc.SetBroker(broker)
+		c2cSvc.AddAfterSendHook(deskSvc)
 	}
 
 	adminStore := admin.NewStore(db, rdb)
@@ -320,11 +322,13 @@ func Run(cfg *config.Config, opt Options) error {
 		var mqPusher worker.OnlinePusher = onlinePusher
 		workerRunner = worker.New(cfg, broker, mqPusher, pushSvc, cbDispatcher, logger, counters)
 		workerRunner.SetAuditHandler(modSvc)
+		workerRunner.SetDeskBotHandler(deskSvc)
 		workerRunner.Start(runCtx)
 		logger.Info("in-process worker started",
 			"msg_push", cfg.MQ.TopicMsgPush,
 			"callback", cfg.MQ.TopicCallback,
 			"msg_audit", cfg.MQ.TopicMsgAudit,
+			"desk_bot", cfg.MQ.TopicDeskBot,
 		)
 	}
 

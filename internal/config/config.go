@@ -60,6 +60,8 @@ const (
 	defaultDeskMaxQueue             int   = 500
 	defaultDeskDefaultImPeerID            = "desk_svc_support"
 	defaultDeskDefaultSkillGroup          = "sg_support"
+	defaultDeskDefaultBotID               = "bot_default"
+	defaultDeskFAQMissThreshold     int   = 2
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -231,15 +233,17 @@ type AVConfig struct {
 	Provider            string        `yaml:"provider"`              // 媒体适配器：mock（默认）
 }
 
-// DeskConfig 定义智能客服人工 MVP 参数（S14）。
+// DeskConfig 定义智能客服参数（S14 人工 + S15 Bot）。
 type DeskConfig struct {
 	Enabled           bool          `yaml:"enabled"`             // 功能开关；关闭时 desk.* 与 /v1/desk 返回 DeskDisabled
 	DefaultImPeerID   string        `yaml:"default_im_peer_id"`  // 默认虚拟客服服务号
 	DefaultSkillGroup string        `yaml:"default_skill_group"` // 默认技能组 ID
+	DefaultBotID      string        `yaml:"default_bot_id"`      // 默认机器人 ID（S15）
 	SessionTTL        time.Duration `yaml:"session_ttl"`         // Redis 会话热状态兜底 TTL，默认 24h
 	QueueTimeoutSec   int           `yaml:"queue_timeout_sec"`   // 默认排队超时秒数，默认 300
 	MaxQueueSize      int           `yaml:"max_queue_size"`      // 单技能组排队上限，默认 500
-	SkipBotOnStart    bool          `yaml:"skip_bot_on_start"`   // 进线是否跳过 Bot 直接排队（人工 MVP 默认 true）
+	SkipBotOnStart    bool          `yaml:"skip_bot_on_start"`   // 进线是否跳过 Bot 直接排队（人工 MVP 默认 true；可被 with_bot 覆盖）
+	FAQMissThreshold  int           `yaml:"faq_miss_threshold"`  // FAQ 连续未命中转人工阈值默认值，默认 2
 }
 
 // MQConfig 定义异步消息队列参数（S9c 默认 Redis Streams）。
@@ -253,6 +257,7 @@ type MQConfig struct {
 	TopicMsgPush  string        `yaml:"topic_msg_push"`  // 逻辑 topic，默认 im.msg.push
 	TopicCallback string        `yaml:"topic_callback"`  // 逻辑 topic，默认 im.callback
 	TopicMsgAudit string        `yaml:"topic_msg_audit"` // 逻辑 topic，默认 im.msg.audit
+	TopicDeskBot  string        `yaml:"topic_desk_bot"`  // 逻辑 topic，默认 im.desk.bot（S15）
 }
 
 // WorkerConfig 定义后台 Worker 进程/协程参数。
@@ -261,9 +266,11 @@ type WorkerConfig struct {
 	ConsumerPush     string `yaml:"consumer_push"`     // push 消费者名，默认 push-1
 	ConsumerCallback string `yaml:"consumer_callback"` // callback 消费者名，默认 callback-1
 	ConsumerAudit    string `yaml:"consumer_audit"`    // audit 消费者名，默认 audit-1
+	ConsumerDeskBot  string `yaml:"consumer_desk_bot"` // desk bot 消费者名，默认 desk-bot-1
 	GroupPush        string `yaml:"group_push"`        // push 消费组，默认 cg-push
 	GroupCallback    string `yaml:"group_callback"`    // callback 消费组，默认 cg-callback
 	GroupAudit       string `yaml:"group_audit"`       // audit 消费组，默认 cg-audit
+	GroupDeskBot     string `yaml:"group_desk_bot"`    // desk bot 消费组，默认 cg-desk-bot
 }
 
 // LogConfig 定义日志输出配置。
@@ -392,10 +399,12 @@ func Default() *Config {
 			Enabled:           true,
 			DefaultImPeerID:   defaultDeskDefaultImPeerID,
 			DefaultSkillGroup: defaultDeskDefaultSkillGroup,
+			DefaultBotID:      defaultDeskDefaultBotID,
 			SessionTTL:        defaultDeskSessionTTL,
 			QueueTimeoutSec:   defaultDeskQueueTimeoutSec,
 			MaxQueueSize:      defaultDeskMaxQueue,
 			SkipBotOnStart:    true,
+			FAQMissThreshold:  defaultDeskFAQMissThreshold,
 		},
 		MQ: MQConfig{
 			Enabled:       true,
@@ -407,15 +416,18 @@ func Default() *Config {
 			TopicMsgPush:  "im.msg.push",
 			TopicCallback: "im.callback",
 			TopicMsgAudit: "im.msg.audit",
+			TopicDeskBot:  "im.desk.bot",
 		},
 		Worker: WorkerConfig{
 			Enabled:          true,
 			ConsumerPush:     "push-1",
 			ConsumerCallback: "callback-1",
 			ConsumerAudit:    "audit-1",
+			ConsumerDeskBot:  "desk-bot-1",
 			GroupPush:        "cg-push",
 			GroupCallback:    "cg-callback",
 			GroupAudit:       "cg-audit",
+			GroupDeskBot:     "cg-desk-bot",
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -697,6 +709,9 @@ func (c *Config) Validate() error {
 	if c.Desk.DefaultSkillGroup == "" {
 		c.Desk.DefaultSkillGroup = defaultDeskDefaultSkillGroup
 	}
+	if c.Desk.DefaultBotID == "" {
+		c.Desk.DefaultBotID = defaultDeskDefaultBotID
+	}
 	if c.Desk.SessionTTL <= 0 {
 		c.Desk.SessionTTL = defaultDeskSessionTTL
 	}
@@ -705,6 +720,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Desk.MaxQueueSize <= 0 {
 		c.Desk.MaxQueueSize = defaultDeskMaxQueue
+	}
+	if c.Desk.FAQMissThreshold <= 0 {
+		c.Desk.FAQMissThreshold = defaultDeskFAQMissThreshold
 	}
 	if c.MQ.Driver == "" {
 		c.MQ.Driver = "redis_streams"
@@ -733,6 +751,9 @@ func (c *Config) Validate() error {
 	if c.MQ.TopicMsgAudit == "" {
 		c.MQ.TopicMsgAudit = "im.msg.audit"
 	}
+	if c.MQ.TopicDeskBot == "" {
+		c.MQ.TopicDeskBot = "im.desk.bot"
+	}
 	if c.Worker.ConsumerPush == "" {
 		c.Worker.ConsumerPush = "push-1"
 	}
@@ -742,6 +763,9 @@ func (c *Config) Validate() error {
 	if c.Worker.ConsumerAudit == "" {
 		c.Worker.ConsumerAudit = "audit-1"
 	}
+	if c.Worker.ConsumerDeskBot == "" {
+		c.Worker.ConsumerDeskBot = "desk-bot-1"
+	}
 	if c.Worker.GroupPush == "" {
 		c.Worker.GroupPush = "cg-push"
 	}
@@ -750,6 +774,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Worker.GroupAudit == "" {
 		c.Worker.GroupAudit = "cg-audit"
+	}
+	if c.Worker.GroupDeskBot == "" {
+		c.Worker.GroupDeskBot = "cg-desk-bot"
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second

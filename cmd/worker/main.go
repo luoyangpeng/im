@@ -1,4 +1,4 @@
-// worker 是 IM 异步任务消费者进程（S9c/S9d/S11）：消费 im.msg.push、im.callback 与 im.msg.audit。
+// worker 是 IM 异步任务消费者进程（S9c/S9d/S11/S15）：消费 im.msg.push、im.callback、im.msg.audit 与 im.desk.bot。
 // 开启集群时通过服务发现 + RoutePush 跨节点投递；无本机 Hub。
 // 用法：worker -config configs/config.yaml
 package main
@@ -20,6 +20,7 @@ import (
 	"im/internal/callback"
 	"im/internal/config"
 	"im/internal/connrpc"
+	"im/internal/desk"
 	"im/internal/discovery"
 	"im/internal/gateway"
 	"im/internal/group"
@@ -122,8 +123,13 @@ func main() {
 		},
 	})
 
+	deskStore := desk.NewStore(db, rdb)
+	deskSvc := desk.New(cfg, deskStore, c2cSvc, cluster, logger, counters)
+	deskSvc.SetBroker(broker)
+
 	runner := worker.New(cfg, broker, cluster, pushSvc, cbDispatcher, logger, counters)
 	runner.SetAuditHandler(modSvc)
+	runner.SetDeskBotHandler(deskSvc)
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
@@ -132,9 +138,11 @@ func main() {
 		"msg_push_topic", cfg.MQ.TopicMsgPush,
 		"callback_topic", cfg.MQ.TopicCallback,
 		"msg_audit_topic", cfg.MQ.TopicMsgAudit,
+		"desk_bot_topic", cfg.MQ.TopicDeskBot,
 		"group_push", cfg.Worker.GroupPush,
 		"group_callback", cfg.Worker.GroupCallback,
 		"group_audit", cfg.Worker.GroupAudit,
+		"group_desk_bot", cfg.Worker.GroupDeskBot,
 	)
 
 	sigCh := make(chan os.Signal, 1)

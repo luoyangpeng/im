@@ -1,4 +1,4 @@
-// Package worker 实现 S9c/S11 MQ 消费者：im.msg.push、im.callback 与 im.msg.audit。
+// Package worker 实现 S9c/S11/S15 MQ 消费者：im.msg.push、im.callback、im.msg.audit 与 im.desk.bot。
 package worker
 
 import (
@@ -34,7 +34,12 @@ type AuditHandler interface {
 	HandleAudit(ctx context.Context, env mq.Envelope) error
 }
 
-// Runner 编排 push / callback / audit 消费循环。
+// DeskBotHandler 定义 Desk Bot 消费接口（由 desk.Service 实现）。
+type DeskBotHandler interface {
+	HandleBot(ctx context.Context, env mq.Envelope) error
+}
+
+// Runner 编排 push / callback / audit / desk-bot 消费循环。
 type Runner struct {
 	cfg      *config.Config
 	broker   mq.Broker
@@ -42,6 +47,7 @@ type Runner struct {
 	devices  OfflineDeviceSource
 	callback CallbackDeliverer
 	audit    AuditHandler
+	deskBot  DeskBotHandler
 	log      *slog.Logger
 	metrics  *metrics.Counters
 	wg       sync.WaitGroup
@@ -73,10 +79,18 @@ func (r *Runner) SetAuditHandler(h AuditHandler) {
 	r.audit = h
 }
 
-// Start 启动 push / callback /（可选）audit 消费协程。
+// SetDeskBotHandler 注入 Desk Bot 消费者（S15；可为空则跳过 desk bot topic）。
+func (r *Runner) SetDeskBotHandler(h DeskBotHandler) {
+	r.deskBot = h
+}
+
+// Start 启动 push / callback /（可选）audit / desk-bot 消费协程。
 func (r *Runner) Start(ctx context.Context) {
 	n := 2
 	if r.audit != nil {
+		n++
+	}
+	if r.deskBot != nil {
 		n++
 	}
 	r.wg.Add(n)
@@ -120,6 +134,27 @@ func (r *Runner) Start(ctx context.Context) {
 			err := r.broker.Consume(ctx, topic, group, consumer, r.handleAudit)
 			if err != nil && ctx.Err() == nil {
 				r.log.Error("audit consumer exited", "err", err)
+			}
+		}()
+	}
+	if r.deskBot != nil {
+		go func() {
+			defer r.wg.Done()
+			topic := r.cfg.MQ.TopicDeskBot
+			if topic == "" {
+				topic = mq.TopicDeskBot
+			}
+			group := r.cfg.Worker.GroupDeskBot
+			if group == "" {
+				group = "cg-desk-bot"
+			}
+			consumer := r.cfg.Worker.ConsumerDeskBot
+			if consumer == "" {
+				consumer = "desk-bot-1"
+			}
+			err := r.broker.Consume(ctx, topic, group, consumer, r.handleDeskBot)
+			if err != nil && ctx.Err() == nil {
+				r.log.Error("desk bot consumer exited", "err", err)
 			}
 		}()
 	}
@@ -204,4 +239,11 @@ func (r *Runner) handleAudit(ctx context.Context, env mq.Envelope) error {
 		return fmt.Errorf("audit handler not configured")
 	}
 	return r.audit.HandleAudit(ctx, env)
+}
+
+func (r *Runner) handleDeskBot(ctx context.Context, env mq.Envelope) error {
+	if r.deskBot == nil {
+		return fmt.Errorf("desk bot handler not configured")
+	}
+	return r.deskBot.HandleBot(ctx, env)
 }

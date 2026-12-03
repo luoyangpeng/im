@@ -28,12 +28,13 @@ type C2CSender interface {
 	SendSystem(ctx context.Context, sdkAppID, fromID string, req c2c.SendReq, opts c2c.SystemSendOptions) (*c2c.SendResp, int)
 }
 
-// Service 编排客服会话状态机、技能组排队与坐席分配。
+// Service 编排客服会话状态机、技能组排队、坐席分配与 Bot FAQ。
 type Service struct {
 	cfg     *config.Config
 	store   DataStore
 	c2c     C2CSender
 	pusher  Pusher
+	broker  BotPublisher
 	log     *slog.Logger
 	metrics *metrics.Counters
 }
@@ -50,7 +51,7 @@ func New(cfg *config.Config, store DataStore, sender C2CSender, pusher Pusher, l
 	}
 }
 
-// StartSession 处理 desk.session.start：创建会话并进入排队（人工 MVP 可跳过 Bot）。
+// StartSession 处理 desk.session.start：创建会话；默认按 skip_bot_on_start 进入排队，with_bot 可强制进 Bot。
 func (s *Service) StartSession(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 	if !s.cfg.Desk.Enabled {
 		s.metrics.DeskSessionStartFail.Add(1)
@@ -59,6 +60,8 @@ func (s *Service) StartSession(ctx context.Context, sdkAppID, userID string, bod
 	var req struct {
 		Channel      string         `json:"channel"`
 		SkillGroupID string         `json:"skill_group_id"`
+		BotID        string         `json:"bot_id"`
+		WithBot      *bool          `json:"with_bot"`
 		Extra        map[string]any `json:"extra"`
 	}
 	if len(body) > 0 {
@@ -80,6 +83,14 @@ func (s *Service) StartSession(ctx context.Context, sdkAppID, userID string, bod
 		skillGroupID = s.cfg.Desk.DefaultSkillGroup
 	}
 	if strings.Contains(skillGroupID, ":") {
+		s.metrics.DeskSessionStartFail.Add(1)
+		return nil, errcode.DeskInvalidParam
+	}
+	botID := strings.TrimSpace(req.BotID)
+	if botID == "" {
+		botID = s.cfg.Desk.DefaultBotID
+	}
+	if strings.Contains(botID, ":") {
 		s.metrics.DeskSessionStartFail.Add(1)
 		return nil, errcode.DeskInvalidParam
 	}
@@ -110,6 +121,7 @@ func (s *Service) StartSession(ctx context.Context, sdkAppID, userID string, bod
 		Channel:      channel,
 		SkillGroupID: sg.SkillGroupID,
 		State:        StateCreated,
+		BotID:        botID,
 		ImPeerID:     sg.ImPeerID,
 		Extra:        req.Extra,
 		CreatedAt:    now,
@@ -121,7 +133,11 @@ func (s *Service) StartSession(ctx context.Context, sdkAppID, userID string, bod
 		return nil, errcode.Internal
 	}
 
-	if s.cfg.Desk.SkipBotOnStart {
+	useBot := !s.cfg.Desk.SkipBotOnStart
+	if req.WithBot != nil {
+		useBot = *req.WithBot
+	}
+	if !useBot {
 		view, code := s.enterQueue(ctx, sess, now)
 		if code != errcode.OK {
 			s.metrics.DeskSessionStartFail.Add(1)
@@ -131,14 +147,13 @@ func (s *Service) StartSession(ctx context.Context, sdkAppID, userID string, bod
 		return view, errcode.OK
 	}
 
-	sess.State = StateBotServing
-	sess.UpdatedAt = now
-	if err := s.persistSession(ctx, sess); err != nil {
+	view, code := s.enterBotServing(ctx, sess, botID, now)
+	if code != errcode.OK {
 		s.metrics.DeskSessionStartFail.Add(1)
-		return nil, errcode.Internal
+		return nil, code
 	}
 	s.metrics.DeskSessionStartOK.Add(1)
-	return sess.toView(0), errcode.OK
+	return view, errcode.OK
 }
 
 // TransferHuman 处理 desk.transfer.human：进入技能组排队。

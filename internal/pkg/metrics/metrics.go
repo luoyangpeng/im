@@ -88,6 +88,11 @@ type Counters struct {
 	DeskCloseOK          atomic.Int64 // Desk 会话结束成功累计次数
 	DeskRateOK           atomic.Int64 // Desk 满意度评价成功累计次数
 	DeskReqFail          atomic.Int64 // Desk 其他请求失败累计次数
+	DeskBotReplyOK       atomic.Int64 // Desk Bot FAQ/知识库回复成功累计次数
+	DeskBotReplyFail     atomic.Int64 // Desk Bot 回复失败累计次数
+	DeskBotTransferOK    atomic.Int64 // Desk Bot 自动/规则转人工累计次数
+	DeskBotPublishOK     atomic.Int64 // Desk Bot 任务投递 MQ 成功累计次数
+	DeskBotPublishFail   atomic.Int64 // Desk Bot 任务投递 MQ 失败累计次数
 }
 
 // Snapshot 返回当前各指标计数器的瞬时快照，键名统一使用 snake_case。
@@ -176,5 +181,10 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"desk_close_ok":           c.DeskCloseOK.Load(),
 		"desk_rate_ok":            c.DeskRateOK.Load(),
 		"desk_req_fail":           c.DeskReqFail.Load(),
+		"desk_bot_reply_ok":       c.DeskBotReplyOK.Load(),
+		"desk_bot_reply_fail":     c.DeskBotReplyFail.Load(),
+		"desk_bot_transfer_ok":    c.DeskBotTransferOK.Load(),
+		"desk_bot_publish_ok":     c.DeskBotPublishOK.Load(),
+		"desk_bot_publish_fail":   c.DeskBotPublishFail.Load(),
 	}
 }

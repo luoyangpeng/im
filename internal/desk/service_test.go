@@ -12,6 +12,7 @@ import (
 
 	"im/internal/c2c"
 	"im/internal/config"
+	"im/internal/mq"
 	"im/internal/pkg/errcode"
 	"im/internal/pkg/metrics"
 )
@@ -21,8 +22,11 @@ type memDeskStore struct {
 	groups     map[string]*SkillGroup
 	agents     map[string]*Agent
 	sessions   map[string]*Session
+	bots       map[string]*Bot
+	knowledge  map[string]*KnowledgeDoc
 	queue      map[string][]string // app:sg -> session ids
 	concurrent map[string]int64
+	botMiss    map[string]int64
 }
 
 func newMemDeskStore() *memDeskStore {
@@ -30,8 +34,11 @@ func newMemDeskStore() *memDeskStore {
 		groups:     make(map[string]*SkillGroup),
 		agents:     make(map[string]*Agent),
 		sessions:   make(map[string]*Session),
+		bots:       make(map[string]*Bot),
+		knowledge:  make(map[string]*KnowledgeDoc),
 		queue:      make(map[string][]string),
 		concurrent: make(map[string]int64),
+		botMiss:    make(map[string]int64),
 	}
 }
 
@@ -262,8 +269,95 @@ func (m *memDeskStore) PopQueueHead(_ context.Context, sdkAppID, skillGroupID st
 	return id, nil
 }
 
+func (m *memDeskStore) UpsertBot(_ context.Context, b *Bot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *b
+	cp.FAQ = append([]FAQItem(nil), b.FAQ...)
+	cp.TransferRules.Keywords = append([]string(nil), b.TransferRules.Keywords...)
+	m.bots[m.gk(b.SDKAppID, b.BotID)] = &cp
+	return nil
+}
+
+func (m *memDeskStore) GetBot(_ context.Context, sdkAppID, botID string) (*Bot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.bots[m.gk(sdkAppID, botID)]
+	if b == nil {
+		return nil, nil
+	}
+	cp := *b
+	cp.FAQ = append([]FAQItem(nil), b.FAQ...)
+	cp.TransferRules.Keywords = append([]string(nil), b.TransferRules.Keywords...)
+	return &cp, nil
+}
+
+func (m *memDeskStore) ListBots(_ context.Context, sdkAppID string, limit int) ([]*Bot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*Bot, 0)
+	for _, b := range m.bots {
+		if b.SDKAppID != sdkAppID {
+			continue
+		}
+		cp := *b
+		cp.FAQ = append([]FAQItem(nil), b.FAQ...)
+		cp.TransferRules.Keywords = append([]string(nil), b.TransferRules.Keywords...)
+		out = append(out, &cp)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *memDeskStore) UpsertKnowledgeDoc(_ context.Context, d *KnowledgeDoc) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *d
+	cp.Keywords = append([]string(nil), d.Keywords...)
+	m.knowledge[m.gk(d.SDKAppID, d.DocID)] = &cp
+	return nil
+}
+
+func (m *memDeskStore) ListKnowledgeDocs(_ context.Context, sdkAppID, botID, status string, limit int) ([]*KnowledgeDoc, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*KnowledgeDoc, 0)
+	for _, d := range m.knowledge {
+		if d.SDKAppID != sdkAppID || d.BotID != botID {
+			continue
+		}
+		if status != "" && d.Status != status {
+			continue
+		}
+		cp := *d
+		cp.Keywords = append([]string(nil), d.Keywords...)
+		out = append(out, &cp)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (m *memDeskStore) SaveSessionCache(context.Context, *Session, time.Duration) error { return nil }
 func (m *memDeskStore) DeleteSessionCache(context.Context, string, string) error        { return nil }
+
+func (m *memDeskStore) IncrBotMiss(_ context.Context, sdkAppID, sessionID string, _ time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := m.gk(sdkAppID, sessionID)
+	m.botMiss[key]++
+	return m.botMiss[key], nil
+}
+
+func (m *memDeskStore) ResetBotMiss(_ context.Context, sdkAppID, sessionID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.botMiss, m.gk(sdkAppID, sessionID))
+	return nil
+}
 
 func (m *memDeskStore) IncrAgentConcurrent(_ context.Context, sdkAppID, agentID string, delta int64, _ time.Duration) (int64, error) {
 	m.mu.Lock()
@@ -433,7 +527,138 @@ func TestQueueWhenNoReadyAgent(t *testing.T) {
 	}
 }
 
+func TestBotWelcomeFAQAndTransfer(t *testing.T) {
+	store := newMemDeskStore()
+	sender := &stubC2C{}
+	svc := New(testCfg(), store, sender, &stubPusher{}, slog.New(slog.NewTextHandler(io.Discard, nil)), &metrics.Counters{})
+	ctx := context.Background()
+
+	_, code := svc.UpsertBot(ctx, "10001", json.RawMessage(`{
+		"bot_id":"bot_default",
+		"welcome":"欢迎咨询",
+		"faq":[{"keywords":["退货"],"answer":"支持7天退货"}],
+		"transfer_rules":{"keywords":["人工"],"faq_miss_threshold":2,"fallback_reply":"请换个问法"}
+	}`))
+	if code != errcode.OK {
+		t.Fatalf("upsert bot: %d", code)
+	}
+	_, code = svc.UpsertKnowledge(ctx, "10001", json.RawMessage(`{
+		"bot_id":"bot_default","title":"运费","keywords":["运费"],"content":"满99包邮"
+	}`))
+	if code != errcode.OK {
+		t.Fatalf("upsert knowledge: %d", code)
+	}
+
+	raw, code := svc.StartSession(ctx, "10001", "u_bot", json.RawMessage(`{"with_bot":true}`))
+	if code != errcode.OK {
+		t.Fatalf("start bot: %d", code)
+	}
+	view := raw.(SessionView)
+	if view.State != StateBotServing || view.BotID != "bot_default" {
+		t.Fatalf("expected bot_serving: %+v", view)
+	}
+	if len(sender.msgs) == 0 || sender.msgs[0].Content["text"] != "欢迎咨询" {
+		t.Fatalf("welcome missing: %+v", sender.msgs)
+	}
+
+	payload, _ := json.Marshal(map[string]any{
+		"session_id": view.SessionID,
+		"bot_id":     "bot_default",
+		"user_id":    "u_bot",
+		"im_peer_id": view.ImPeerID,
+		"msg_id":     "m_faq",
+		"msg_type":   1,
+		"content":    map[string]any{"text": "我想退货"},
+	})
+	if err := svc.HandleBot(ctx, mq.Envelope{SDKAppID: "10001", Payload: payload}); err != nil {
+		t.Fatalf("handle faq: %v", err)
+	}
+	if !hasBotText(sender, "支持7天退货") {
+		t.Fatalf("faq reply missing: %+v", sender.msgs)
+	}
+
+	payload2, _ := json.Marshal(map[string]any{
+		"session_id": view.SessionID,
+		"bot_id":     "bot_default",
+		"user_id":    "u_bot",
+		"im_peer_id": view.ImPeerID,
+		"msg_id":     "m_kw",
+		"msg_type":   1,
+		"content":    map[string]any{"text": "运费多少"},
+	})
+	if err := svc.HandleBot(ctx, mq.Envelope{SDKAppID: "10001", Payload: payload2}); err != nil {
+		t.Fatalf("handle knowledge: %v", err)
+	}
+	if !hasBotText(sender, "满99包邮") {
+		t.Fatalf("knowledge reply missing: %+v", sender.msgs)
+	}
+
+	payload3, _ := json.Marshal(map[string]any{
+		"session_id": view.SessionID,
+		"bot_id":     "bot_default",
+		"user_id":    "u_bot",
+		"im_peer_id": view.ImPeerID,
+		"msg_id":     "m_tr",
+		"msg_type":   1,
+		"content":    map[string]any{"text": "转人工"},
+	})
+	if err := svc.HandleBot(ctx, mq.Envelope{SDKAppID: "10001", Payload: payload3}); err != nil {
+		t.Fatalf("handle transfer: %v", err)
+	}
+	sess, err := store.GetSession(ctx, "10001", view.SessionID)
+	if err != nil || sess == nil || sess.State != StateQueuing {
+		t.Fatalf("expected queuing after transfer: %#v err=%v", sess, err)
+	}
+}
+
+func TestBotFAQMissTransfer(t *testing.T) {
+	store := newMemDeskStore()
+	svc := New(testCfg(), store, &stubC2C{}, &stubPusher{}, slog.New(slog.NewTextHandler(io.Discard, nil)), &metrics.Counters{})
+	ctx := context.Background()
+	_, code := svc.UpsertBot(ctx, "10001", json.RawMessage(`{
+		"bot_id":"bot_default","welcome":"hi",
+		"transfer_rules":{"keywords":["人工"],"faq_miss_threshold":2,"fallback_reply":"没听懂"}
+	}`))
+	if code != errcode.OK {
+		t.Fatalf("upsert bot: %d", code)
+	}
+	raw, code := svc.StartSession(ctx, "10001", "u_miss", json.RawMessage(`{"with_bot":true}`))
+	if code != errcode.OK {
+		t.Fatalf("start: %d", code)
+	}
+	view := raw.(SessionView)
+	for i, text := range []string{"哈哈哈", "嘿嘿嘿"} {
+		payload, _ := json.Marshal(map[string]any{
+			"session_id": view.SessionID,
+			"bot_id":     "bot_default",
+			"user_id":    "u_miss",
+			"im_peer_id": view.ImPeerID,
+			"msg_id":     fmt.Sprintf("m_%d", i),
+			"msg_type":   1,
+			"content":    map[string]any{"text": text},
+		})
+		if err := svc.HandleBot(ctx, mq.Envelope{SDKAppID: "10001", Payload: payload}); err != nil {
+			t.Fatalf("handle miss %d: %v", i, err)
+		}
+	}
+	sess, err := store.GetSession(ctx, "10001", view.SessionID)
+	if err != nil || sess == nil || sess.State != StateQueuing {
+		t.Fatalf("expected queuing on miss threshold: %#v err=%v", sess, err)
+	}
+}
+
 func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func hasBotText(sender *stubC2C, want string) bool {
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	for _, m := range sender.msgs {
+		if t, ok := m.Content["text"].(string); ok && t == want {
+			return true
+		}
+	}
+	return false
 }

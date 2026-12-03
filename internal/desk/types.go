@@ -1,4 +1,4 @@
-// Package desk 提供智能客服人工 MVP：会话状态机、技能组排队与坐席工作台（S14）。
+// Package desk 提供智能客服：会话状态机、技能组排队、坐席工作台（S14）与 Bot FAQ（S15）。
 package desk
 
 import "time"
@@ -6,7 +6,7 @@ import "time"
 const (
 	// StateCreated 表示会话已创建，尚未进入 Bot 或排队。
 	StateCreated = "created"
-	// StateBotServing 表示机器人接待中（S15；人工 MVP 通常跳过）。
+	// StateBotServing 表示机器人接待中。
 	StateBotServing = "bot_serving"
 	// StateQueuing 表示技能组排队中。
 	StateQueuing = "queuing"
@@ -22,6 +22,8 @@ const (
 	// AgentOffline 表示坐席离线。
 	AgentOffline = "offline"
 
+	// EventBotServing 表示已进入机器人接待。
+	EventBotServing = "bot_serving"
 	// EventQueued 表示已进入排队。
 	EventQueued = "queued"
 	// EventAssigned 表示已分配坐席。
@@ -31,7 +33,56 @@ const (
 
 	// PushCmdSession 为 Desk 会话状态下行命令。
 	PushCmdSession = "push.desk.session"
+
+	// KnowledgeIndexed 表示知识文档已可用于关键词匹配。
+	KnowledgeIndexed = "indexed"
+	// KnowledgeFailed 表示知识文档索引失败。
+	KnowledgeFailed = "failed"
+	// KnowledgePending 表示知识文档待索引。
+	KnowledgePending = "pending"
 )
+
+// FAQItem 表示一条 FAQ 关键词规则。
+type FAQItem struct {
+	Keywords []string `json:"keywords"`
+	Answer   string   `json:"answer"`
+}
+
+// TransferRules 表示转人工规则。
+type TransferRules struct {
+	Keywords         []string `json:"keywords"`
+	FAQMissThreshold int      `json:"faq_miss_threshold"`
+	FallbackReply    string   `json:"fallback_reply"`
+}
+
+// Bot 表示机器人配置。
+type Bot struct {
+	SDKAppID      string
+	BotID         string
+	Name          string
+	Welcome       string
+	FAQ           []FAQItem
+	TransferRules TransferRules
+	PromptVersion string
+	LLMQuotaDaily int
+	Enabled       bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// KnowledgeDoc 表示知识库文档（MVP 关键词匹配）。
+type KnowledgeDoc struct {
+	SDKAppID  string
+	DocID     string
+	BotID     string
+	Title     string
+	Keywords  []string
+	Content   string
+	Source    string
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
 
 // SkillGroup 表示技能组配置。
 type SkillGroup struct {

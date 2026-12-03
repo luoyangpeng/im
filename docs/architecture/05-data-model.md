@@ -413,9 +413,34 @@ MySQL 表 `conversations`（S4）：
 
 索引：`unique(sdk_app_id, ticket_id)`；`{sdk_app_id, status, updated_at: -1}`；`{sdk_app_id, session_id}`。
 
-### 3.15 desk_knowledge_docs / desk_bots / desk_session_notes
+### 3.15 desk_knowledge_docs / desk_bots / desk_session_notes（S15 落地 bots/knowledge）
 
-- `desk_knowledge_docs`：
+表名：`im_desk_bots`、`im_desk_knowledge_docs`（迁移 `00012_create_desk_bot.sql`）。
+
+- `im_desk_bots`：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "bot_id": "bot_default",
+  "name": "默认机器人",
+  "welcome": "您好，我是智能客服，请问有什么可以帮您？",
+  "faq": [{"keywords": ["退货", "退款"], "answer": "7 天无理由退货…"}],
+  "transfer_rules": {
+    "keywords": ["人工", "转人工", "客服"],
+    "faq_miss_threshold": 2,
+    "fallback_reply": "抱歉未能理解，您可换个问法或回复「人工」转接坐席。"
+  },
+  "prompt_version": "",
+  "llm_quota_daily": 0,
+  "enabled": true,
+  "updated_at": "ISODate"
+}
+```
+
+索引：`unique(sdk_app_id, bot_id)`。L1/L2 以 FAQ 关键词匹配为主；LLM/RAG Adapter 预留字段。
+
+- `im_desk_knowledge_docs`：
 
 ```json
 {
@@ -423,16 +448,17 @@ MySQL 表 `conversations`（S4）：
   "doc_id": "kd_...",
   "bot_id": "bot_default",
   "title": "退货政策",
-  "source": "upload|url",
-  "status": "indexed|failed",
+  "keywords": ["退货", "退款"],
+  "content": "7 天无理由退货…",
+  "source": "upload|url|api",
+  "status": "indexed|failed|pending",
   "updated_at": "ISODate"
 }
 ```
 
-向量片段存外部向量库，MySQL 仅存元数据与同步状态；索引 `unique(sdk_app_id, doc_id)`、`{sdk_app_id, bot_id, status}`。
+MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。索引：`unique(sdk_app_id, doc_id)`、`{sdk_app_id, bot_id, status}`。
 
-- `desk_bots`：存储机器人欢迎语、FAQ 规则、转人工规则、提示词版本与 LLM 配额；索引 `unique(sdk_app_id, bot_id)`。
-- `desk_session_notes`：存储坐席内部备注（不下发给终端用户），字段含 `sdk_app_id`、`session_id`、`agent_id`、`content`、`created_at`；索引 `{sdk_app_id, session_id, created_at}`。
+- `desk_session_notes`：存储坐席内部备注（不下发给终端用户），字段含 `sdk_app_id`、`session_id`、`agent_id`、`content`、`created_at`；索引 `{sdk_app_id, session_id, created_at}`（后续切片）。
 
 ### 3.16 app_configs（应用配置与多版本密钥）
 
@@ -502,6 +528,9 @@ MySQL 表 `conversations`（S4）：
 | `desk:queue:{app}:{sg}` | List/ZSet | 技能组排队 | 会话结束清理 |
 | `desk:agent:{app}:{agent}` | Hash | 坐席并发与状态 | 心跳刷新 |
 | `desk:session:{app}:{sid}` | Hash | 会话热状态 | 结束短 TTL |
+| `desk:bot:miss:{app}:{sid}` | String(Int) | Bot FAQ 连续未命中次数（达阈值转人工） | 会话 TTL |
+| `mq:im.desk.bot` | Stream | S15 Redis Streams：机器人异步回复任务 | 可配 MAXLEN |
+| `mq:im.desk.bot.dlq` | Stream | `im.desk.bot` 死信 | 长期 |
 | `media:upload:{app}:{object_key}` | String(JSON) | 预签名上传临时票据（含 MIME、预期大小、归属用户） | 可配（默认 1h） |
 | `im:route:self:{app}` | Set | 双轨迁移期已切入自建 IM 的 `user_id` 集合（灰度路由真值） | 长期（切换完成下线清理） |
 | `bridge:msgmap:{app}:{key}` | String | 双轨期腾讯 `MsgKey` 与自建 `msg_id` 双向映射（支持撤回透传） | 7d |
@@ -536,7 +565,7 @@ MySQL 表 `conversations`（S4）：
 ### 5.1 S9c 落地（Redis Streams MVP）
 
 - **驱动**：默认 `redis_streams`（复用现有 Redis；抽象 `Broker` 预留后续 Kafka/RocketMQ）
-- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback` / `cg-audit`（S11）
+- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback` / `cg-audit`（S11）/ `cg-desk-bot`（S15）
 - **重试**：消费者失败后 `retry+1` 重新入队并指数退避；超过 `retry_max` 写入对应 DLQ
 - **`im.msg.push` payload 示例**：
 
