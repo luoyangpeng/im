@@ -63,6 +63,7 @@ func TestAfterSendAsyncDelivery(t *testing.T) {
 	defer srv.Close()
 
 	cfg := config.Default()
+	cfg.MQ.Enabled = false // 本用例验证进程内异步队列重试
 	cfg.Callback.URL = srv.URL
 	cfg.Callback.Secret = "s"
 	cfg.Callback.Events = []string{EventAfterSendMsg}

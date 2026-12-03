@@ -1,0 +1,55 @@
+// Package mq 提供 IM 异步消息队列抽象（S9c 默认 Redis Streams，预留其它驱动）。
+package mq
+
+import (
+	"context"
+	"encoding/json"
+)
+
+const (
+	// TopicMsgPush 为在线/离线推送任务逻辑 topic。
+	TopicMsgPush = "im.msg.push"
+	// TopicCallback 为异步第三方回调逻辑 topic。
+	TopicCallback = "im.callback"
+)
+
+// Envelope 为跨 topic 统一消息信封，序列化进 Stream 字段。
+type Envelope struct {
+	Topic    string          `json:"topic"`
+	SDKAppID string          `json:"sdk_app_id"`
+	TraceID  string          `json:"trace_id"`
+	Retry    int             `json:"retry"`
+	Payload  json.RawMessage `json:"payload"`
+}
+
+// Handler 处理单条消费消息；返回 error 时由 Broker 按 retry 策略重试或入 DLQ。
+type Handler func(ctx context.Context, env Envelope) error
+
+// Broker 定义最小发布/订阅接口。
+type Broker interface {
+	// Publish 写入指定逻辑 topic 对应的物理队列。
+	Publish(ctx context.Context, env Envelope) error
+	// Consume 阻塞消费直到 ctx 取消；内部完成 ACK / 重试 / DLQ。
+	Consume(ctx context.Context, topic, group, consumer string, h Handler) error
+	Close() error
+}
+
+// MsgPushPayload 为 im.msg.push 的业务载荷。
+type MsgPushPayload struct {
+	Cmd     string          `json:"cmd"`
+	PushID  string          `json:"push_id"`
+	Targets []PushTarget    `json:"targets"`
+	Body    json.RawMessage `json:"body"`
+}
+
+// PushTarget 描述一次下行推送目标用户及可选排除连接。
+type PushTarget struct {
+	UserID        string `json:"user_id"`
+	ExcludeConnID string `json:"exclude_conn_id,omitempty"`
+}
+
+// CallbackPayload 为 im.callback 的业务载荷。
+type CallbackPayload struct {
+	Event string         `json:"event"`
+	Data  map[string]any `json:"data"`
+}

@@ -55,6 +55,12 @@ type Counters struct {
 	PresenceFail         atomic.Int64 // Presence 设置/查询失败累计次数
 	PushTokenOK          atomic.Int64 // 推送设备 Token 注册/解绑成功累计次数
 	PushTokenFail        atomic.Int64 // 推送设备 Token 注册/解绑失败累计次数
+	MQPublishOK          atomic.Int64 // MQ 发布成功累计次数
+	MQConsumeOK          atomic.Int64 // MQ 消费成功累计次数
+	MQConsumeFail        atomic.Int64 // MQ 消费失败累计次数
+	MQRetry              atomic.Int64 // MQ 重试入队累计次数
+	MQDLQ                atomic.Int64 // MQ 进入死信累计次数
+	OfflinePushStub      atomic.Int64 // 离线推送 stub 触发累计次数
 	Kick                 atomic.Int64 // 触发踢下线累计次数
 }
 
@@ -111,6 +117,12 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"presence_fail":          c.PresenceFail.Load(),
 		"push_token_ok":          c.PushTokenOK.Load(),
 		"push_token_fail":        c.PushTokenFail.Load(),
+		"mq_publish_ok":          c.MQPublishOK.Load(),
+		"mq_consume_ok":          c.MQConsumeOK.Load(),
+		"mq_consume_fail":        c.MQConsumeFail.Load(),
+		"mq_retry":               c.MQRetry.Load(),
+		"mq_dlq":                 c.MQDLQ.Load(),
+		"offline_push_stub":      c.OfflinePushStub.Load(),
 		"kick":                   c.Kick.Load(),
 	}
 }

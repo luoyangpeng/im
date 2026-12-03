@@ -1014,6 +1014,30 @@ func main() {
 	}
 	fmt.Println("[ok] S10: public approve / avchatroom live push / roam forbidden")
 
+	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
+	deadline := time.Now().Add(5 * time.Second)
+	var mqPublishOK float64
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(baseHTTP + "/metrics")
+		must(err)
+		raw, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		must(err)
+		var snap map[string]any
+		must(json.Unmarshal(raw, &snap))
+		if v, ok := snap["mq_publish_ok"].(float64); ok {
+			mqPublishOK = v
+			if mqPublishOK > 0 {
+				break
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if mqPublishOK <= 0 {
+		panic(fmt.Sprintf("expected mq_publish_ok > 0 after c2c traffic, got %v", mqPublishOK))
+	}
+	fmt.Println("[ok] S9c: mq publish metrics")
+
 	// S1: 主动登出
 	logoutReqID := uuid.NewString()
 	send(a2, frame{Cmd: "auth.logout", ReqID: logoutReqID})

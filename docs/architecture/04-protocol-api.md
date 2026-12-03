@@ -107,6 +107,8 @@
 
 - 仅解绑当前登录用户下的指定 `device_id`；记录不存在时仍返回成功（`removed=false`，幂等）
 
+> S9c：异步回调与离线推送走 Redis Streams（逻辑 topic `im.callback` / `im.msg.push`，失败入 `*.dlq`）；发前 `BeforeSendMsg` 仍为同步 HTTP。详见 [05-data-model.md](./05-data-model.md) §5.1。
+
 推送设备错误码（3000–3099，与媒体共用该段；媒体占用 `3001–3003`，推送占用 `3011+`）：
 
 | 码 | 含义 |

@@ -1,5 +1,5 @@
 // Package callback 实现发前同步回调（BeforeSendMsg）与发后异步事件回调（AfterSendMsg 等），
-// 支持 HMAC-SHA256 签名、超时控制、fail-open/fail-close 及异步指数退避重试。
+// 支持 HMAC-SHA256 签名、超时控制、fail-open/fail-close；异步事件优先走 MQ，失败入 DLQ。
 package callback
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	"im/internal/c2c"
 	"im/internal/config"
+	"im/internal/mq"
 	"im/internal/pkg/metrics"
 )
 
@@ -70,12 +71,18 @@ type asyncTask struct {
 	data     map[string]any
 }
 
+// Publisher 定义异步回调投递到 MQ 的最小接口。
+type Publisher interface {
+	Publish(ctx context.Context, env mq.Envelope) error
+}
+
 // Dispatcher 编排同步与异步第三方业务回调。
 type Dispatcher struct {
 	cfg     *config.Config
 	client  *http.Client
 	log     *slog.Logger
 	metrics *metrics.Counters
+	broker  Publisher
 
 	mu      sync.RWMutex
 	appCfgs map[string]AppCallbackConfig // 受 mu 保护：sdk_app_id -> 覆盖配置
@@ -84,7 +91,7 @@ type Dispatcher struct {
 	wg    sync.WaitGroup
 }
 
-// New 创建回调分发器；调用 Start 启动异步重试工作协程，停机时取消传入的 ctx 并调用 Wait。
+// New 创建回调分发器；调用 Start 启动异步重试工作协程（仅 MQ 关闭时），停机时取消 ctx 并 Wait。
 func New(cfg *config.Config, log *slog.Logger, m *metrics.Counters) *Dispatcher {
 	return &Dispatcher{
 		cfg:     cfg,
@@ -96,8 +103,16 @@ func New(cfg *config.Config, log *slog.Logger, m *metrics.Counters) *Dispatcher 
 	}
 }
 
-// Start 启动后台异步回调发送协程，直到 ctx 被取消。
+// SetBroker 注入 MQ 发布器；注入后异步事件走 MQ，不再使用进程内队列。
+func (d *Dispatcher) SetBroker(p Publisher) {
+	d.broker = p
+}
+
+// Start 启动后台异步回调发送协程；MQ 启用时为空操作（由 worker 消费）。
 func (d *Dispatcher) Start(ctx context.Context) {
+	if d.broker != nil && d.cfg.MQ.Enabled {
+		return
+	}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -212,7 +227,7 @@ func (d *Dispatcher) BeforeSendC2C(ctx context.Context, sdkAppID, fromID, toID s
 	}, nil
 }
 
-// OnC2CAfterSend 实现 c2c.AfterSendHook：将发后事件非阻塞入队异步投递给业务方。
+// OnC2CAfterSend 实现 c2c.AfterSendHook：将发后事件投递至 MQ 或进程内异步队列。
 func (d *Dispatcher) OnC2CAfterSend(_ context.Context, ev c2c.AfterSendEvent) {
 	d.Enqueue(ev.SDKAppID, EventAfterSendMsg, map[string]any{
 		"msg_id":        ev.MsgID,
@@ -227,10 +242,34 @@ func (d *Dispatcher) OnC2CAfterSend(_ context.Context, ev c2c.AfterSendEvent) {
 	})
 }
 
-// Enqueue 将任意业务事件非阻塞投递至异步回调队列；队列满时丢弃并告警。
+// Enqueue 将任意业务事件投递至 MQ（优先）或进程内异步队列；队列满时丢弃并告警。
 func (d *Dispatcher) Enqueue(sdkAppID, event string, data map[string]any) {
 	ac := d.GetAppConfig(sdkAppID)
 	if !ac.hasEvent(event) {
+		return
+	}
+	if d.broker != nil && d.cfg.MQ.Enabled {
+		payload, err := json.Marshal(mq.CallbackPayload{Event: event, Data: data})
+		if err != nil {
+			d.metrics.CallbackAfterFail.Add(1)
+			d.log.Warn("callback marshal mq payload failed", "sdk_app_id", sdkAppID, "event", event, "err", err)
+			return
+		}
+		topic := d.cfg.MQ.TopicCallback
+		if topic == "" {
+			topic = mq.TopicCallback
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := d.broker.Publish(ctx, mq.Envelope{
+			Topic:    topic,
+			SDKAppID: sdkAppID,
+			TraceID:  uuid.NewString(),
+			Payload:  payload,
+		}); err != nil {
+			d.metrics.CallbackAfterFail.Add(1)
+			d.log.Warn("callback mq publish failed", "sdk_app_id", sdkAppID, "event", event, "err", err)
+		}
 		return
 	}
 	select {
@@ -239,6 +278,23 @@ func (d *Dispatcher) Enqueue(sdkAppID, event string, data map[string]any) {
 		d.metrics.CallbackAfterFail.Add(1)
 		d.log.Warn("callback async queue full, dropped", "sdk_app_id", sdkAppID, "event", event)
 	}
+}
+
+// DeliverAsyncEvent 供 Worker 消费 im.callback：单次 HTTP 投递（重试由 MQ 层负责）。
+func (d *Dispatcher) DeliverAsyncEvent(ctx context.Context, sdkAppID, event string, data map[string]any) error {
+	ac := d.GetAppConfig(sdkAppID)
+	if !ac.hasEvent(event) {
+		return nil
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, ac.Timeout)
+	defer cancel()
+	_, err := d.post(reqCtx, ac, sdkAppID, event, data)
+	if err != nil {
+		d.metrics.CallbackAfterFail.Add(1)
+		return err
+	}
+	d.metrics.CallbackAfterOK.Add(1)
+	return nil
 }
 
 func (d *Dispatcher) deliverAsync(ctx context.Context, task asyncTask) {

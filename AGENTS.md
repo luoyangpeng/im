@@ -32,6 +32,7 @@ docker compose -f deploy/compose/docker-compose.yml up -d mysql redis
 
 # 编译二进制
 go build -o bin/im ./cmd/im
+go build -o bin/worker ./cmd/worker
 go build -o bin/migrate ./cmd/migrate
 go build -o bin/usersig ./scripts/usersig
 

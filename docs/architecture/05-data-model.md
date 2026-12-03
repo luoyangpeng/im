@@ -490,6 +490,10 @@ MySQL 表 `conversations`（S4）：
 | `media:upload:{app}:{object_key}` | String(JSON) | 预签名上传临时票据（含 MIME、预期大小、归属用户） | 可配（默认 1h） |
 | `im:route:self:{app}` | Set | 双轨迁移期已切入自建 IM 的 `user_id` 集合（灰度路由真值） | 长期（切换完成下线清理） |
 | `bridge:msgmap:{app}:{key}` | String | 双轨期腾讯 `MsgKey` 与自建 `msg_id` 双向映射（支持撤回透传） | 7d |
+| `mq:im.msg.push` | Stream | S9c Redis Streams：在线/离线推送任务（逻辑 topic `im.msg.push`） | 可配 MAXLEN |
+| `mq:im.callback` | Stream | S9c Redis Streams：异步第三方回调（逻辑 topic `im.callback`） | 可配 MAXLEN |
+| `mq:im.msg.push.dlq` | Stream | `im.msg.push` 死信 | 长期 |
+| `mq:im.callback.dlq` | Stream | `im.callback` 死信 | 长期 |
 
 ---
 
@@ -497,9 +501,9 @@ MySQL 表 `conversations`（S4）：
 
 | Topic | 生产者 | 消费者 | 说明 |
 | --- | --- | --- | --- |
-| `im.msg.push` | C2C / Group | Push | 在线 / 离线推送 |
+| `im.msg.push` | C2C / Group | Push Worker | 在线补偿推送 + 离线厂商通知 |
 | `im.msg.audit` | C2C / Group | Moderation | 异步审核 |
-| `im.callback` | 多模块 | Callback Worker | 第三方回调 |
+| `im.callback` | 多模块 | Callback Worker | 第三方回调（AfterSendMsg 等） |
 | `im.group.fanout` | Group | Fanout Worker | 大群扇出 |
 | `im.av.signal` | AV Signaling | Push | 信令下行补偿 |
 | `im.push.campaign` | Admin | Campaign Push | 运营推送（后期） |
@@ -507,7 +511,43 @@ MySQL 表 `conversations`（S4）：
 | `im.desk.route` | Desk | Routing Worker | 分配、超时升级 |
 | `im.*.dlq` | 各消费者 | 运维 | 死信 |
 
-消息体需包含 `sdk_app_id`、`trace_id`、`retry`。
+消息体公共字段：`sdk_app_id`、`trace_id`、`retry`。
+
+### 5.1 S9c 落地（Redis Streams MVP）
+
+- **驱动**：默认 `redis_streams`（复用现有 Redis；抽象 `Broker` 预留后续 Kafka/RocketMQ）
+- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback`
+- **重试**：消费者失败后 `retry+1` 重新入队并指数退避；超过 `retry_max` 写入对应 DLQ
+- **`im.msg.push` payload 示例**：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "trace_id": "t_...",
+  "retry": 0,
+  "cmd": "push.c2c.msg",
+  "push_id": "p_m_...",
+  "targets": [
+    {"user_id": "u_b", "exclude_conn_id": ""},
+    {"user_id": "u_a", "exclude_conn_id": "c_..."}
+  ],
+  "body": {"msg_id": "m_...", "from_id": "u_a", "to_id": "u_b", "msg_seq": 1}
+}
+```
+
+- **`im.callback` payload 示例**：
+
+```json
+{
+  "sdk_app_id": "10001",
+  "trace_id": "t_...",
+  "retry": 0,
+  "event": "AfterSendMsg",
+  "data": {"msg_id": "m_...", "from": "u_a", "to": "u_b", "chat_type": "c2c"}
+}
+```
+
+- 本机 Hub 快路径仍由业务进程直接 `PushToUser`；MQ 用于跨节点补偿（后续 RoutePush）与离线 stub / 异步回调持久化重试。
 
 ---
 

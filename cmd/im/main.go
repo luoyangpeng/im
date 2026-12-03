@@ -1,4 +1,4 @@
-// im 是自建即时通信后端 S0–S8 阶段的单体服务入口。
+// im 是自建即时通信后端单体服务入口（含 S9c 可选同进程 Worker）。
 // 用法：im -config configs/config.yaml
 package main
 
@@ -26,6 +26,7 @@ import (
 	"im/internal/gateway"
 	"im/internal/group"
 	"im/internal/media"
+	"im/internal/mq"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
 	"im/internal/pkg/migrate"
@@ -33,6 +34,7 @@ import (
 	"im/internal/profile"
 	"im/internal/push"
 	"im/internal/tencentim"
+	"im/internal/worker"
 )
 
 func main() {
@@ -113,6 +115,13 @@ func main() {
 	cbDispatcher := callback.New(cfg, logger, counters)
 	c2cSvc.SetBeforeSendHook(cbDispatcher)
 	c2cSvc.AddAfterSendHook(cbDispatcher)
+
+	var broker mq.Broker
+	if cfg.MQ.Enabled {
+		broker = mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
+		cbDispatcher.SetBroker(broker)
+		c2cSvc.SetMsgPushPublisher(&c2c.MQMsgPushPublisher{Broker: broker, Topic: cfg.MQ.TopicMsgPush})
+	}
 
 	profileStore := profile.NewStore(db)
 	profileSvc := profile.New(profileStore, gw, logger, counters)
@@ -206,8 +215,15 @@ func main() {
 		bridgeSvc.Start(runCtx)
 	}
 
+	var workerRunner *worker.Runner
+	if cfg.MQ.Enabled && cfg.Worker.Enabled && broker != nil {
+		workerRunner = worker.New(cfg, broker, gw, pushSvc, cbDispatcher, logger, counters)
+		workerRunner.Start(runCtx)
+		logger.Info("in-process worker started", "msg_push", cfg.MQ.TopicMsgPush, "callback", cfg.MQ.TopicCallback)
+	}
+
 	go func() {
-		logger.Info("im started", "addr", cfg.Server.HTTPAddr, "ws", cfg.Server.WSPath, "node", cfg.Server.NodeID)
+		logger.Info("im started", "addr", cfg.Server.HTTPAddr, "ws", cfg.Server.WSPath, "node", cfg.Server.NodeID, "mq", cfg.MQ.Enabled)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("http serve failed", "err", err)
 			os.Exit(1)
@@ -230,6 +246,9 @@ func main() {
 	gw.CloseAll()
 	if err := gw.Wait(shutdownCtx); err != nil {
 		logger.Warn("gateway drain timeout", "err", err)
+	}
+	if workerRunner != nil {
+		workerRunner.Wait()
 	}
 	cbDispatcher.Wait()
 	if cfg.Bridge.Enabled {

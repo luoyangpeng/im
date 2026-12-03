@@ -117,6 +117,17 @@ type AfterRevokeHook interface {
 	OnC2CAfterRevoke(ctx context.Context, ev AfterRevokeEvent)
 }
 
+// MsgPushPublisher 定义单聊发送成功后投递 im.msg.push 的最小接口（S9c）。
+type MsgPushPublisher interface {
+	PublishMsgPush(ctx context.Context, sdkAppID, pushID, cmd string, targets []MsgPushTarget, body any) error
+}
+
+// MsgPushTarget 描述推送目标用户及可选排除连接。
+type MsgPushTarget struct {
+	UserID        string
+	ExcludeConnID string
+}
+
 // C2CSentEvent 表示单聊消息首次落库成功后的会话联动事件。
 type C2CSentEvent struct {
 	SDKAppID  string
@@ -176,6 +187,7 @@ type Service struct {
 	cfg           *config.Config
 	store         MessageStore
 	pusher        Pusher
+	msgPush       MsgPushPublisher
 	conv          ConversationHook
 	relations     RelationChecker
 	beforeSend    BeforeSendHook
@@ -217,6 +229,11 @@ func (s *Service) AddAfterRevokeHook(hook AfterRevokeHook) {
 	if hook != nil {
 		s.afterRevoke = append(s.afterRevoke, hook)
 	}
+}
+
+// SetMsgPushPublisher 注入 im.msg.push 发布器（S9c；可为空）。
+func (s *Service) SetMsgPushPublisher(p MsgPushPublisher) {
+	s.msgPush = p
 }
 
 // SendReq 表示客户端 c2c.send 命令的请求体。
@@ -404,8 +421,7 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		s.log.Warn("c2c idem set failed", "sdk_app_id", sdkAppID, "from", fromID, "to", req.To, "msg_id", msg.MsgID, "err", err)
 	}
 
-	// 4. 在线推送给接收方及发送方其他在线端
-	// TODO(S9): 跨节点推送与离线推送需改为投递 MQ im.msg.push，当前仅推本机 Hub。
+	// 4. 本机 Hub 快路径推送；同时投递 MQ im.msg.push 供 Worker 补偿与离线 stub。
 	pushBody := map[string]any{
 		"msg_id":        msg.MsgID,
 		"client_msg_id": msg.ClientMsgID,
@@ -417,9 +433,20 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		"created_at":    msg.CreatedAt,
 	}
 	pushID := fmt.Sprintf("p_%s", msg.MsgID)
+	excludeConnID := senderConnIDFromCtx(ctx)
 	n := s.pusher.PushToUser(sdkAppID, req.To, "push.c2c.msg", pushID, pushBody)
 	if otherPusher, ok := s.pusher.(OtherConnPusher); ok {
-		otherPusher.PushToUserExcept(sdkAppID, fromID, senderConnIDFromCtx(ctx), "push.c2c.msg", pushID+"_sync", pushBody)
+		otherPusher.PushToUserExcept(sdkAppID, fromID, excludeConnID, "push.c2c.msg", pushID+"_sync", pushBody)
+	}
+	if s.msgPush != nil {
+		targets := []MsgPushTarget{{UserID: req.To}}
+		if fromID != req.To {
+			targets = append(targets, MsgPushTarget{UserID: fromID, ExcludeConnID: excludeConnID})
+		}
+		if err := s.msgPush.PublishMsgPush(ctx, sdkAppID, pushID, "push.c2c.msg", targets, pushBody); err != nil {
+			s.log.Warn("c2c msg push mq publish failed",
+				"sdk_app_id", sdkAppID, "from", fromID, "to", req.To, "msg_id", msg.MsgID, "err", err)
+		}
 	}
 	s.log.Info("c2c.send",
 		"sdk_app_id", sdkAppID,

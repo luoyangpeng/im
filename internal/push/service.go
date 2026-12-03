@@ -152,6 +152,32 @@ func (s *Service) ListDevicesByAdmin(ctx context.Context, sdkAppID, userID strin
 	return map[string]any{"devices": out}, errcode.OK
 }
 
+// OfflineDevice 表示离线推送 stub 使用的设备摘要。
+type OfflineDevice struct {
+	DeviceID  string
+	Platform  string
+	Vendor    string
+	TokenTail string
+}
+
+// ListOfflineDevices 实现 worker.OfflineDeviceSource：列举用户已绑定推送设备。
+func (s *Service) ListOfflineDevices(ctx context.Context, sdkAppID, userID string) ([]OfflineDevice, error) {
+	devices, err := s.store.ListDevices(ctx, sdkAppID, userID, maxListLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OfflineDevice, 0, len(devices))
+	for _, d := range devices {
+		out = append(out, OfflineDevice{
+			DeviceID:  d.DeviceID,
+			Platform:  d.Platform,
+			Vendor:    d.Vendor,
+			TokenTail: tokenTail(d.Token),
+		})
+	}
+	return out, nil
+}
+
 // DeleteDeviceByAdmin 供 Admin DELETE /push/devices/{device_id} 解绑。
 func (s *Service) DeleteDeviceByAdmin(ctx context.Context, sdkAppID, userID, deviceID string) (any, int) {
 	userID = strings.TrimSpace(userID)

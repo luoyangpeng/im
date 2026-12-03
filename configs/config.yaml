@@ -126,6 +126,25 @@ presence:
   # 自定义状态 Redis TTL（每次 presence.set 刷新；清空时删除键）
   ttl: 720h
 
+mq:
+  # S9c：启用 Redis Streams 承接 im.msg.push / im.callback（关闭则回调回退进程内队列）
+  enabled: true
+  driver: redis_streams
+  maxlen: 100000
+  read_count: 16
+  block: 2s
+  retry_max: 3
+  topic_msg_push: "im.msg.push"
+  topic_callback: "im.callback"
+
+worker:
+  # cmd/im 同进程是否启动 MQ 消费协程（独立 cmd/worker 始终消费）
+  enabled: true
+  consumer_push: "push-1"
+  consumer_callback: "callback-1"
+  group_push: "cg-push"
+  group_callback: "cg-callback"
+
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）
   level: "info"

@@ -42,6 +42,10 @@ const (
 	defaultGroupMaxMemberAVChatRoom       = 100000
 	defaultGroupJoinRequestTTL            = 7 * 24 * time.Hour
 	defaultPresenceTTL                    = 30 * 24 * time.Hour
+	defaultMQMaxlen                 int64 = 100000
+	defaultMQReadCount              int64 = 16
+	defaultMQBlock                        = 2 * time.Second
+	defaultMQRetryMax                     = 3
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -59,6 +63,8 @@ type Config struct {
 	Callback     CallbackConfig     `yaml:"callback"`
 	Bridge       BridgeConfig       `yaml:"bridge"`
 	Presence     PresenceConfig     `yaml:"presence"`
+	MQ           MQConfig           `yaml:"mq"`
+	Worker       WorkerConfig       `yaml:"worker"`
 	Log          LogConfig          `yaml:"log"`
 }
 
@@ -183,6 +189,27 @@ type PresenceConfig struct {
 	TTL time.Duration `yaml:"ttl"` // Redis presence:* TTL，默认 30d，每次 set 刷新
 }
 
+// MQConfig 定义异步消息队列参数（S9c 默认 Redis Streams）。
+type MQConfig struct {
+	Enabled       bool          `yaml:"enabled"`        // 是否启用 MQ；关闭时回调回退进程内队列
+	Driver        string        `yaml:"driver"`         // redis_streams（预留 kafka）
+	Maxlen        int64         `yaml:"maxlen"`         // Stream 近似最大长度，默认 100000
+	ReadCount     int64         `yaml:"read_count"`     // 每次 XREADGROUP 条数，默认 16
+	Block         time.Duration `yaml:"block"`          // XREADGROUP 阻塞等待，默认 2s
+	RetryMax      int           `yaml:"retry_max"`      // 消费失败最大重试次数，默认 3
+	TopicMsgPush  string        `yaml:"topic_msg_push"` // 逻辑 topic，默认 im.msg.push
+	TopicCallback string        `yaml:"topic_callback"` // 逻辑 topic，默认 im.callback
+}
+
+// WorkerConfig 定义后台 Worker 进程/协程参数。
+type WorkerConfig struct {
+	Enabled          bool   `yaml:"enabled"`           // cmd/im 同进程是否启动消费协程；独立 cmd/worker 忽略此开关并强制消费
+	ConsumerPush     string `yaml:"consumer_push"`     // push 消费者名，默认 push-1
+	ConsumerCallback string `yaml:"consumer_callback"` // callback 消费者名，默认 callback-1
+	GroupPush        string `yaml:"group_push"`        // push 消费组，默认 cg-push
+	GroupCallback    string `yaml:"group_callback"`    // callback 消费组，默认 cg-callback
+}
+
 // LogConfig 定义日志输出配置。
 type LogConfig struct {
 	Level string `yaml:"level"` // debug | info | warn | error
@@ -285,6 +312,23 @@ func Default() *Config {
 		},
 		Presence: PresenceConfig{
 			TTL: defaultPresenceTTL,
+		},
+		MQ: MQConfig{
+			Enabled:       true,
+			Driver:        "redis_streams",
+			Maxlen:        defaultMQMaxlen,
+			ReadCount:     defaultMQReadCount,
+			Block:         defaultMQBlock,
+			RetryMax:      defaultMQRetryMax,
+			TopicMsgPush:  "im.msg.push",
+			TopicCallback: "im.callback",
+		},
+		Worker: WorkerConfig{
+			Enabled:          true,
+			ConsumerPush:     "push-1",
+			ConsumerCallback: "callback-1",
+			GroupPush:        "cg-push",
+			GroupCallback:    "cg-callback",
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -520,6 +564,42 @@ func (c *Config) Validate() error {
 	}
 	if c.Presence.TTL <= 0 {
 		c.Presence.TTL = defaultPresenceTTL
+	}
+	if c.MQ.Driver == "" {
+		c.MQ.Driver = "redis_streams"
+	}
+	if c.MQ.Driver != "redis_streams" {
+		return fmt.Errorf("unsupported mq.driver %q", c.MQ.Driver)
+	}
+	if c.MQ.Maxlen <= 0 {
+		c.MQ.Maxlen = defaultMQMaxlen
+	}
+	if c.MQ.ReadCount <= 0 {
+		c.MQ.ReadCount = defaultMQReadCount
+	}
+	if c.MQ.Block <= 0 {
+		c.MQ.Block = defaultMQBlock
+	}
+	if c.MQ.RetryMax < 0 {
+		c.MQ.RetryMax = defaultMQRetryMax
+	}
+	if c.MQ.TopicMsgPush == "" {
+		c.MQ.TopicMsgPush = "im.msg.push"
+	}
+	if c.MQ.TopicCallback == "" {
+		c.MQ.TopicCallback = "im.callback"
+	}
+	if c.Worker.ConsumerPush == "" {
+		c.Worker.ConsumerPush = "push-1"
+	}
+	if c.Worker.ConsumerCallback == "" {
+		c.Worker.ConsumerCallback = "callback-1"
+	}
+	if c.Worker.GroupPush == "" {
+		c.Worker.GroupPush = "cg-push"
+	}
+	if c.Worker.GroupCallback == "" {
+		c.Worker.GroupCallback = "cg-callback"
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second
