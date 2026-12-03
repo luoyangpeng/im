@@ -226,9 +226,10 @@ docs/architecture/
 | --- | --- |
 | 目录 | `internal/desk`、`cmd/desk`（可选）、坐席 Web |
 | 实现 | 会话状态机（跳过 Bot 或 Bot 直接转人工）；技能组排队；坐席回复走 C2C |
-| 接口 | `desk.session.start/close`、`desk.transfer.human`、`/v1/desk/*` |
-| 数据 | `desk_sessions`、`desk_agents`；Redis 排队键 |
+| 接口 | `desk.session.start/close`、`desk.transfer.human`、`desk.rate`、`push.desk.session`；`/v1/desk/*`（技能组/坐席/排队/分配/回复） |
+| 数据 | `im_desk_sessions`、`im_desk_agents`、`im_desk_skill_groups`（迁移 `00011`）；Redis `desk:queue:*` / `desk:agent:*` / `desk:session:*` |
 | 验收 | 用户进线 → 排队 → 坐席接待 → 结束评价 |
+| 子进度 | **S14 已完成（服务端）**：人工会话状态机 + 技能组最少并发分配 + 坐席 REST 工作台；Bot/工单/坐席 Web UI 留 S15/后续 |
 
 ### S15 Desk Bot
 
@@ -260,9 +261,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令。下一优先 S13 管理后台 UI 或 S14 Desk 人工 MVP。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S14 Desk 人工 MVP。下一优先 S13 管理后台 UI 或 S15 Desk Bot。**
 
-完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、智能客服人工进线/排队/坐席代发、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -281,7 +282,7 @@ docs/architecture/
 [x] S11 审核（同步敏感词 / 异步多媒体撤回 / Admin 词库与命中）
 [x] S12 音视频信令（av.* 通话状态机 / MediaAdapter mock / 分布式超时；room.* 后续）
 [ ] S13 管理后台 UI
-[ ] S14 Desk 人工
+[x] S14 Desk 人工（会话状态机 / 技能组排队 / 坐席 REST 回复走 C2C；Bot/工单后续）
 [ ] S15 Desk Bot
 [ ] S16 多机房 / 运营推送
 ```

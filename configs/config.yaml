@@ -163,6 +163,22 @@ av:
   # 媒体适配器：mock（可替换为 livekit/trtc 等）
   provider: mock
 
+desk:
+  # S14 智能客服人工 MVP；关闭后 desk.* 与 /v1/desk 返回 6007
+  enabled: true
+  # 默认虚拟客服服务号（技能组未配置时回退）
+  default_im_peer_id: "desk_svc_support"
+  # 默认技能组 ID
+  default_skill_group: "sg_support"
+  # Redis 会话热状态兜底 TTL
+  session_ttl: 24h
+  # 默认排队超时秒数
+  queue_timeout_sec: 300
+  # 单技能组排队上限
+  max_queue_size: 500
+  # 进线是否跳过 Bot 直接排队（人工 MVP）
+  skip_bot_on_start: true
+
 mq:
   # S9c/S11：启用 Redis Streams 承接 im.msg.push / im.callback / im.msg.audit
   enabled: true

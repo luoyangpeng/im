@@ -25,6 +25,7 @@ import (
 	"im/internal/config"
 	"im/internal/connrpc"
 	"im/internal/conversation"
+	"im/internal/desk"
 	"im/internal/discovery"
 	"im/internal/gateway"
 	"im/internal/group"
@@ -186,6 +187,9 @@ func Run(cfg *config.Config, opt Options) error {
 	avSvc := avsignal.New(cfg, avStore, avsignal.MockAdapter{}, onlinePusher, logger, counters)
 	avSvc.SetRelationGuard(profileSvc)
 
+	deskStore := desk.NewStore(db, rdb)
+	deskSvc := desk.New(cfg, deskStore, c2cSvc, onlinePusher, logger, counters)
+
 	var broker mq.Broker
 	if cfg.MQ.Enabled {
 		broker = mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
@@ -199,6 +203,7 @@ func Run(cfg *config.Config, opt Options) error {
 	adminHandler.SetProfileAdmin(profileSvc)
 	adminHandler.SetPushDeviceAdmin(pushSvc)
 	adminHandler.SetModerationAdmin(modSvc)
+	deskHandler := desk.NewHandler(cfg, deskSvc, adminStore, logger, counters)
 
 	var txSender bridge.TencentSender
 	if cfg.Bridge.TencentSDKAppID != "" && cfg.Bridge.TencentSecretKey != "" {
@@ -225,6 +230,7 @@ func Run(cfg *config.Config, opt Options) error {
 	gw.SetPush(pushSvc)
 	gw.SetGroup(groupSvc)
 	gw.SetAV(avSvc)
+	gw.SetDesk(deskSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -259,6 +265,7 @@ func Run(cfg *config.Config, opt Options) error {
 	})
 	mux.HandleFunc(cfg.Server.WSPath, gw.HandleWS)
 	mux.Handle("/v1/admin/", adminHandler)
+	mux.Handle("/v1/desk/", deskHandler)
 	if cfg.Bridge.Enabled {
 		mux.HandleFunc("/v1/bridge/tencent/callback", bridgeSvc.ServeTencentCallback)
 	}

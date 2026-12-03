@@ -343,7 +343,9 @@ MySQL 表 `conversations`（S4）：
 索引：`unique(sdk_app_id, call_id)`；`{sdk_app_id, state, created_at}`；`{sdk_app_id, caller_id, created_at}`。  
 热路径进行态以 Redis `call:{app}:{call_id}` 为准；MySQL 在创建与终态落库，供通话详单查询。会议房间 `rooms` 表留待 `room.*` 切片。
 
-### 3.12 desk_sessions
+### 3.12 desk_sessions（S14 落地）
+
+表名：`im_desk_sessions`（迁移 `00011_create_desk.sql`）。
 
 ```json
 {
@@ -360,17 +362,20 @@ MySQL 表 `conversations`（S4）：
   "assigned_at": null,
   "closed_at": null,
   "rate_score": null,
+  "rate_comment": "",
   "extra": {},
   "created_at": "ISODate"
 }
 ```
 
-说明：`im_peer_id` 为稳定的虚拟客服服务号（按应用或技能组固定），转人工与坐席转接时不切换 `im_peer_id`，保持用户端单会话上下文连贯；真实处理坐席通过消息扩展字段 `extra.agent_id` 与本表 `agent_id` 追踪。  
-索引：`unique(sdk_app_id, session_id)`；`{sdk_app_id, user_id, created_at: -1}`；`{sdk_app_id, agent_id, state}`；`{sdk_app_id, state, queue_joined_at}`。
+说明：`im_peer_id` 为稳定的虚拟客服服务号（按应用或技能组固定），转人工与坐席转接时不切换 `im_peer_id`，保持用户端单会话上下文连贯；真实处理坐席通过消息 content 中的 `session_id`/`agent_id` 与本表 `agent_id` 追踪。  
+索引：`unique(sdk_app_id, session_id)`；`{sdk_app_id, user_id, created_at}`；`{sdk_app_id, agent_id, state}`；`{sdk_app_id, state, queue_joined_at}`。
 
-### 3.13 desk_agents / desk_skill_groups
+### 3.13 desk_agents / desk_skill_groups（S14 落地）
 
-`desk_agents`：
+表名：`im_desk_agents`、`im_desk_skill_groups`（迁移 `00011_create_desk.sql`）。
+
+`im_desk_agents`：
 
 ```json
 {
@@ -385,9 +390,9 @@ MySQL 表 `conversations`（S4）：
 }
 ```
 
-索引：`unique(sdk_app_id, agent_id)`；`unique(sdk_app_id, user_id)`。
+索引：`unique(sdk_app_id, agent_id)`；`unique(sdk_app_id, user_id)`；`{sdk_app_id, status}`。
 
-`desk_skill_groups`：存储技能组名称、绑定的虚拟客服号 `im_peer_id`、工作时间排班、溢出策略与排队超时阈值；索引 `unique(sdk_app_id, skill_group_id)`。
+`im_desk_skill_groups`：存储技能组名称、绑定的虚拟客服号 `im_peer_id`、排队超时秒数与扩展排班/溢出配置；索引 `unique(sdk_app_id, skill_group_id)`。
 
 ### 3.14 desk_tickets
 

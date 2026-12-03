@@ -55,6 +55,11 @@ const (
 	defaultAVTokenTTL                     = 2 * time.Hour
 	defaultAVCallTTL                      = 24 * time.Hour
 	defaultAVTimeoutScanInterval          = time.Second
+	defaultDeskSessionTTL                 = 24 * time.Hour
+	defaultDeskQueueTimeoutSec      int   = 300
+	defaultDeskMaxQueue             int   = 500
+	defaultDeskDefaultImPeerID            = "desk_svc_support"
+	defaultDeskDefaultSkillGroup          = "sg_support"
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -74,6 +79,7 @@ type Config struct {
 	Presence     PresenceConfig     `yaml:"presence"`
 	Moderation   ModerationConfig   `yaml:"moderation"`
 	AV           AVConfig           `yaml:"av"`
+	Desk         DeskConfig         `yaml:"desk"`
 	MQ           MQConfig           `yaml:"mq"`
 	Worker       WorkerConfig       `yaml:"worker"`
 	Log          LogConfig          `yaml:"log"`
@@ -225,6 +231,17 @@ type AVConfig struct {
 	Provider            string        `yaml:"provider"`              // 媒体适配器：mock（默认）
 }
 
+// DeskConfig 定义智能客服人工 MVP 参数（S14）。
+type DeskConfig struct {
+	Enabled           bool          `yaml:"enabled"`             // 功能开关；关闭时 desk.* 与 /v1/desk 返回 DeskDisabled
+	DefaultImPeerID   string        `yaml:"default_im_peer_id"`  // 默认虚拟客服服务号
+	DefaultSkillGroup string        `yaml:"default_skill_group"` // 默认技能组 ID
+	SessionTTL        time.Duration `yaml:"session_ttl"`         // Redis 会话热状态兜底 TTL，默认 24h
+	QueueTimeoutSec   int           `yaml:"queue_timeout_sec"`   // 默认排队超时秒数，默认 300
+	MaxQueueSize      int           `yaml:"max_queue_size"`      // 单技能组排队上限，默认 500
+	SkipBotOnStart    bool          `yaml:"skip_bot_on_start"`   // 进线是否跳过 Bot 直接排队（人工 MVP 默认 true）
+}
+
 // MQConfig 定义异步消息队列参数（S9c 默认 Redis Streams）。
 type MQConfig struct {
 	Enabled       bool          `yaml:"enabled"`         // 是否启用 MQ；关闭时回调回退进程内队列
@@ -370,6 +387,15 @@ func Default() *Config {
 			CallTTL:             defaultAVCallTTL,
 			TimeoutScanInterval: defaultAVTimeoutScanInterval,
 			Provider:            "mock",
+		},
+		Desk: DeskConfig{
+			Enabled:           true,
+			DefaultImPeerID:   defaultDeskDefaultImPeerID,
+			DefaultSkillGroup: defaultDeskDefaultSkillGroup,
+			SessionTTL:        defaultDeskSessionTTL,
+			QueueTimeoutSec:   defaultDeskQueueTimeoutSec,
+			MaxQueueSize:      defaultDeskMaxQueue,
+			SkipBotOnStart:    true,
 		},
 		MQ: MQConfig{
 			Enabled:       true,
@@ -664,6 +690,21 @@ func (c *Config) Validate() error {
 	}
 	if c.AV.Provider == "" {
 		c.AV.Provider = "mock"
+	}
+	if c.Desk.DefaultImPeerID == "" {
+		c.Desk.DefaultImPeerID = defaultDeskDefaultImPeerID
+	}
+	if c.Desk.DefaultSkillGroup == "" {
+		c.Desk.DefaultSkillGroup = defaultDeskDefaultSkillGroup
+	}
+	if c.Desk.SessionTTL <= 0 {
+		c.Desk.SessionTTL = defaultDeskSessionTTL
+	}
+	if c.Desk.QueueTimeoutSec <= 0 {
+		c.Desk.QueueTimeoutSec = defaultDeskQueueTimeoutSec
+	}
+	if c.Desk.MaxQueueSize <= 0 {
+		c.Desk.MaxQueueSize = defaultDeskMaxQueue
 	}
 	if c.MQ.Driver == "" {
 		c.MQ.Driver = "redis_streams"

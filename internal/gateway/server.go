@@ -107,6 +107,14 @@ type AVHandler interface {
 	Hangup(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 }
 
+// DeskHandler 定义网关对智能客服 Desk 领域的最小依赖接口。
+type DeskHandler interface {
+	StartSession(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	CloseSession(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	TransferHuman(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	RateSession(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
 // Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
 type Router interface {
 	SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error
@@ -134,6 +142,7 @@ type Server struct {
 	presence PresenceHandler
 	push     PushHandler
 	av       AVHandler
+	desk     DeskHandler
 	hub      *Hub
 	routes   Router
 	cluster  ClusterKicker
@@ -219,6 +228,11 @@ func (s *Server) SetPush(svc PushHandler) {
 // SetAV 注入音视频通话信令业务处理器（由 cmd/im 在启动装配阶段调用）。
 func (s *Server) SetAV(svc AVHandler) {
 	s.av = svc
+}
+
+// SetDesk 注入智能客服 Desk 业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetDesk(svc DeskHandler) {
+	s.desk = svc
 }
 
 // Hub 返回本机连接表实例。
@@ -472,6 +486,22 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 	case "av.hangup":
 		s.handleAVCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 			return s.av.Hangup(ctx, sdkAppID, userID, body)
+		})
+	case "desk.session.start":
+		s.handleDeskCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.desk.StartSession(ctx, sdkAppID, userID, body)
+		})
+	case "desk.session.close":
+		s.handleDeskCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.desk.CloseSession(ctx, sdkAppID, userID, body)
+		})
+	case "desk.transfer.human":
+		s.handleDeskCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.desk.TransferHuman(ctx, sdkAppID, userID, body)
+		})
+	case "desk.rate":
+		s.handleDeskCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.desk.RateSession(ctx, sdkAppID, userID, body)
 		})
 	case "group.create":
 		s.handleGroupCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
@@ -934,6 +964,24 @@ func (s *Server) handleAVCommand(c *Conn, f *Frame, call func(ctx context.Contex
 	}
 	if s.av == nil {
 		s.replyCode(c, f, errcode.Internal, "av signaling not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handleDeskCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.desk == nil {
+		s.replyCode(c, f, errcode.Internal, "desk not ready", nil)
 		return
 	}
 	s.refreshSessionRoutes(c, sess, false)

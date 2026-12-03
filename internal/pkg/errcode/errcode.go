@@ -82,6 +82,15 @@ const (
 	ModerationInvalidParam = 5002 // 审核管理接口参数非法
 	ModerationNotFound     = 5003 // 审核词条或命中记录不存在
 
+	// 智能客服 Desk 6000–6099
+	DeskInvalidParam     = 6001 // Desk 请求参数缺失、格式错误或超限
+	DeskNotFound         = 6002 // 客服会话、坐席或技能组不存在
+	DeskStateConflict    = 6003 // 会话/坐席状态不允许当前操作
+	DeskPermissionDenied = 6004 // 无权操作该客服会话
+	DeskQueueFull        = 6005 // 技能组排队已满
+	DeskAgentBusy        = 6006 // 无就绪坐席或已达并发上限
+	DeskDisabled         = 6007 // Desk 功能开关关闭
+
 	// 内部错误 9000–9099
 	Internal = 9000 // 服务端内部错误
 )
@@ -203,6 +212,20 @@ func Message(code int) string {
 		return "invalid moderation param"
 	case ModerationNotFound:
 		return "moderation resource not found"
+	case DeskInvalidParam:
+		return "invalid desk param"
+	case DeskNotFound:
+		return "desk resource not found"
+	case DeskStateConflict:
+		return "desk session state conflict"
+	case DeskPermissionDenied:
+		return "desk permission denied"
+	case DeskQueueFull:
+		return "desk queue full"
+	case DeskAgentBusy:
+		return "desk agent unavailable"
+	case DeskDisabled:
+		return "desk disabled"
 	case Internal:
 		return "internal error"
 	default:

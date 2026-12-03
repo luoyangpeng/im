@@ -51,7 +51,7 @@
 | 3000–3099 | 推送 / 设备 |
 | 4000–4099 | 音视频信令 |
 | 5000–5099 | 审核拒绝 / 处置中（`5001` 同步拦截；`5002` 管理参数非法；`5003` 资源不存在） |
-| 6000–6099 | 智能客服 Desk |
+| 6000–6099 | 智能客服 Desk（`6001` 参数非法；`6002` 会话/坐席不存在；`6003` 状态冲突；`6004` 无权操作；`6005` 队列已满；`6006` 无可用坐席/达并发上限；`6007` 功能未启用） |
 | 9000–9099 | 内部错误 |
 
 ---
@@ -545,13 +545,13 @@ S12 落地 **1v1/多人通话信令**（`av.*`）；会议房间 `room.*` 为后
 
 | cmd | 说明 |
 | --- | --- |
-| `desk.session.start` | 发起咨询；指定渠道 / 技能组 / 附加业务字段 |
+| `desk.session.start` | 发起咨询；指定渠道 / 技能组 / 附加业务字段。人工 MVP 可跳过 Bot，直接进入 `queuing` 并尝试自动分配 |
 | `desk.session.close` | 用户结束会话 |
-| `desk.transfer.human` | 请求转人工 |
-| `desk.rate` | 满意度评价 |
-| `push.desk.session` | 下行：排队位次、已分配坐席、机器人提示等系统通知 |
+| `desk.transfer.human` | 请求转人工（从 `bot_serving`/`created` 进入排队；已在排队/接待中则返回当前状态） |
+| `desk.rate` | 满意度评价（会话需已 `closed`；`score` 为 1–5） |
+| `push.desk.session` | 下行：`event`=`queued`/`assigned`/`closed`；含 `session_id`、`queue_pos`、`agent_id`、`display_name`、`im_peer_id` 等 |
 
-坐席侧主要走 HTTPS（工作台），实时消息仍通过 IM 登录后的 `push.c2c.msg` 接收。详见 [11-desk.md](./11-desk.md)。
+坐席侧主要走 HTTPS（工作台 `/v1/desk/*`，AdminSig），实时消息仍通过 IM 登录后的 `push.c2c.msg` 接收。详见 [11-desk.md](./11-desk.md)。
 
 ---
 
@@ -655,20 +655,22 @@ X-Admin-Sig: {hex_hmac_sha256}
 
 ### 4.6 Desk 管理与坐席
 
-Base 亦可挂载：`/v1/desk`
+Base：`/v1/desk`（鉴权同 Admin REST：AdminSig + Nonce）
 
 | Method | Path | 说明 |
 | --- | --- | --- |
-| POST | `/desk/sessions` | 创建客服会话 |
-| GET | `/desk/sessions` | 查询客服会话列表（支持按 `user_id`/`agent_id`/`state` 过滤与分页） |
-| POST | `/desk/sessions/{id}/assign` | 手动分配 / 转接 |
-| POST | `/desk/sessions/{id}/reply` | 坐席回复（服务端代发 C2C） |
-| GET | `/desk/agent/queue` | 坐席拉取排队与进行中会话 |
-| PUT | `/desk/agent/presence` | 坐席置忙 / 置闲 / 离线 |
-| POST | `/desk/bots` | 配置机器人与欢迎语 |
-| POST | `/desk/knowledge` | 知识库文档导入 |
-| GET/POST | `/desk/tickets` | 工单查询与流转 |
-| GET | `/desk/stats` | 接通率、首响、满意度等 |
+| POST | `/skill_groups` | 创建/更新技能组（含 `im_peer_id`、排队超时） |
+| POST | `/agents` | 创建/更新坐席（绑定 `user_id`、技能组、`max_concurrent`） |
+| POST | `/sessions` | 管理端代建客服会话（可选；用户主路径走 WS） |
+| GET | `/sessions` | 查询客服会话列表（支持按 `user_id`/`agent_id`/`state` 过滤与分页） |
+| POST | `/sessions/{id}/assign` | 手动分配 / 转接（body：`agent_id`） |
+| POST | `/sessions/{id}/reply` | 坐席回复（服务端以会话 `im_peer_id` 代发 C2C；content 携带 `session_id`/`agent_id`） |
+| GET | `/agent/queue` | 坐席拉取排队与进行中会话（query：`agent_id`） |
+| PUT | `/agent/presence` | 坐席置忙 / 置闲 / 离线（`ready`/`busy`/`offline`）；置 `ready` 时尝试自动接单 |
+| POST | `/bots` | 配置机器人与欢迎语（S15） |
+| POST | `/knowledge` | 知识库文档导入（S15） |
+| GET/POST | `/tickets` | 工单查询与流转（后续） |
+| GET | `/stats` | 接通率、首响、满意度等（后续） |
 
 ---
 

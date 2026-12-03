@@ -1101,6 +1101,64 @@ func main() {
 	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.av.hangup" })
 	fmt.Println("[ok] S12: av.invite / accept / hangup with mock token")
 
+	// S14: Desk 人工客服 进线 → 分配 → 坐席回复 → 结束评价
+	st, out = adminRequest(http.MethodPost, "/v1/desk/agents", map[string]any{
+		"agent_id": "agent_e2e", "user_id": "staff_e2e", "display_name": "E2E客服",
+		"skill_group_ids": []string{"sg_support"}, "max_concurrent": 3, "status": "ready",
+	})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("desk upsert agent failed: status=%d body=%v", st, out))
+	}
+	deskStartID := uuid.NewString()
+	send(a2, frame{Cmd: "desk.session.start", ReqID: deskStartID, Body: json.RawMessage(`{"channel":"app"}`)})
+	deskStartAck := readUntil(a2, func(f frame) bool { return f.Cmd == "desk.session.start" && f.ReqID == deskStartID })
+	if deskStartAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk.session.start failed: %d %s", deskStartAck.codeVal(), deskStartAck.Msg))
+	}
+	var deskStartResp struct {
+		SessionID string `json:"session_id"`
+		ImPeerID  string `json:"im_peer_id"`
+		State     string `json:"state"`
+		AgentID   string `json:"agent_id"`
+	}
+	must(json.Unmarshal(deskStartAck.Body, &deskStartResp))
+	if deskStartResp.SessionID == "" || deskStartResp.ImPeerID == "" || deskStartResp.State != "agent_serving" || deskStartResp.AgentID != "agent_e2e" {
+		panic(fmt.Sprintf("desk.session.start resp incomplete: %s", string(deskStartAck.Body)))
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.desk.session" })
+	// 系统提示 MSG_DESK_TIPS 可能伴随 push.c2c.msg / push.conv.update
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+
+	st, out = adminRequest(http.MethodGet, "/v1/desk/agent/queue?agent_id=agent_e2e", nil)
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("desk agent queue failed: status=%d body=%v", st, out))
+	}
+	st, out = adminRequest(http.MethodPost, "/v1/desk/sessions/"+deskStartResp.SessionID+"/reply", map[string]any{
+		"agent_id": "agent_e2e",
+		"type":     1,
+		"content":  map[string]any{"text": "您好，我是人工客服"},
+	})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("desk reply failed: status=%d body=%v", st, out))
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+
+	deskCloseID := uuid.NewString()
+	deskCloseBody, _ := json.Marshal(map[string]any{"session_id": deskStartResp.SessionID})
+	send(a2, frame{Cmd: "desk.session.close", ReqID: deskCloseID, Body: deskCloseBody})
+	deskCloseAck := readUntil(a2, func(f frame) bool { return f.Cmd == "desk.session.close" && f.ReqID == deskCloseID })
+	if deskCloseAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk.session.close failed: %d", deskCloseAck.codeVal()))
+	}
+	deskRateID := uuid.NewString()
+	deskRateBody, _ := json.Marshal(map[string]any{"session_id": deskStartResp.SessionID, "score": 5, "comment": "ok"})
+	send(a2, frame{Cmd: "desk.rate", ReqID: deskRateID, Body: deskRateBody})
+	deskRateAck := readUntil(a2, func(f frame) bool { return f.Cmd == "desk.rate" && f.ReqID == deskRateID })
+	if deskRateAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("desk.rate failed: %d", deskRateAck.codeVal()))
+	}
+	fmt.Println("[ok] S14: desk start / assign / reply / close / rate")
+
 	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
 	deadline := time.Now().Add(5 * time.Second)
 	var mqPublishOK float64

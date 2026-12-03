@@ -35,6 +35,8 @@ const (
 	MsgFace = 7
 	// MsgCustom 表示业务自定义消息类型，对应协议枚举 MSG_CUSTOM = 8。
 	MsgCustom = 8
+	// MsgDeskTips 表示客服系统提示（排队/转接/结束），对应协议枚举 MSG_DESK_TIPS = 11。
+	MsgDeskTips = 11
 
 	maxClientMsgIDBytes = 128
 )
@@ -566,6 +568,11 @@ func (s *Service) validateSendReq(fromID string, req *SendReq) int {
 	case MsgCustom:
 		raw, err := json.Marshal(req.Content)
 		if err != nil || len(raw) == 0 || len(raw) > s.cfg.C2C.MaxCustomBytes {
+			return errcode.C2CInvalidParam
+		}
+	case MsgDeskTips:
+		text, ok := req.Content["text"].(string)
+		if !ok || len(text) == 0 || len(text) > s.cfg.C2C.MaxTextBytes {
 			return errcode.C2CInvalidParam
 		}
 	default:
