@@ -145,6 +145,24 @@ moderation:
   # 进程内敏感词缓存 TTL
   word_cache_ttl: 30s
 
+av:
+  # S12 音视频通话信令总开关
+  enabled: true
+  # 默认振铃超时秒数（客户端可在 timeout_sec 内夹紧覆盖）
+  default_timeout_sec: 60
+  # 单次 invite 最多被叫数
+  max_callees: 9
+  # 是否仅好友可呼叫
+  friends_only: false
+  # 媒体 Token 有效期
+  token_ttl: 2h
+  # Redis 通话进行态兜底 TTL
+  call_ttl: 24h
+  # 分布式超时扫描间隔
+  timeout_scan_interval: 1s
+  # 媒体适配器：mock（可替换为 livekit/trtc 等）
+  provider: mock
+
 mq:
   # S9c/S11：启用 Redis Streams 承接 im.msg.push / im.callback / im.msg.audit
   enabled: true

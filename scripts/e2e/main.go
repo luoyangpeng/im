@@ -1053,6 +1053,54 @@ func main() {
 	}
 	fmt.Println("[ok] S11: sync keyword block / async media revoke")
 
+	// S12: 音视频信令 invite → accept → hangup（mock Token）
+	avInviteID := uuid.NewString()
+	avInviteBody, _ := json.Marshal(map[string]any{
+		"callees": []string{"u_b"}, "media_type": "video", "timeout_sec": 60,
+	})
+	send(a2, frame{Cmd: "av.invite", ReqID: avInviteID, Body: avInviteBody})
+	avInviteAck := readUntil(a2, func(f frame) bool { return f.Cmd == "av.invite" && f.ReqID == avInviteID })
+	if avInviteAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("av.invite failed: %d", avInviteAck.codeVal()))
+	}
+	var avInviteResp struct {
+		CallID string `json:"call_id"`
+		RoomID string `json:"room_id"`
+		Token  string `json:"token"`
+	}
+	must(json.Unmarshal(avInviteAck.Body, &avInviteResp))
+	if avInviteResp.CallID == "" || avInviteResp.RoomID == "" || avInviteResp.Token == "" {
+		panic(fmt.Sprintf("av.invite resp incomplete: %s", string(avInviteAck.Body)))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.av.invite" })
+
+	avAcceptID := uuid.NewString()
+	avAcceptBody, _ := json.Marshal(map[string]any{"call_id": avInviteResp.CallID})
+	send(b, frame{Cmd: "av.accept", ReqID: avAcceptID, Body: avAcceptBody})
+	avAcceptAck := readUntil(b, func(f frame) bool { return f.Cmd == "av.accept" && f.ReqID == avAcceptID })
+	if avAcceptAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("av.accept failed: %d", avAcceptAck.codeVal()))
+	}
+	var avAcceptResp struct {
+		Token  string `json:"token"`
+		RoomID string `json:"room_id"`
+	}
+	must(json.Unmarshal(avAcceptAck.Body, &avAcceptResp))
+	if avAcceptResp.Token == "" || avAcceptResp.RoomID != avInviteResp.RoomID {
+		panic(fmt.Sprintf("av.accept resp incomplete: %s", string(avAcceptAck.Body)))
+	}
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.av.accepted" })
+
+	avHangID := uuid.NewString()
+	avHangBody, _ := json.Marshal(map[string]any{"call_id": avInviteResp.CallID})
+	send(a2, frame{Cmd: "av.hangup", ReqID: avHangID, Body: avHangBody})
+	avHangAck := readUntil(a2, func(f frame) bool { return f.Cmd == "av.hangup" && f.ReqID == avHangID })
+	if avHangAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("av.hangup failed: %d", avHangAck.codeVal()))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.av.hangup" })
+	fmt.Println("[ok] S12: av.invite / accept / hangup with mock token")
+
 	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
 	deadline := time.Now().Add(5 * time.Second)
 	var mqPublishOK float64

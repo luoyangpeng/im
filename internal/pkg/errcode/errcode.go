@@ -67,6 +67,16 @@ const (
 	PushInvalidParam    = 3011 // 推送设备 Token 参数非法
 	PushDeviceNotFound  = 3012 // 推送设备不存在
 
+	// 音视频信令 4000–4099
+	AVInvalidParam     = 4001 // 信令参数缺失、格式错误或超限
+	AVCallNotFound     = 4002 // 通话不存在或已过期
+	AVPermissionDenied = 4003 // 无权执行该信令操作（如非主叫取消）
+	AVBusy             = 4004 // 主叫或被叫处于其他进行中通话
+	AVStateConflict    = 4005 // 通话/参与者状态不允许当前操作
+	AVNotParticipant   = 4006 // 当前用户不是该通话参与者
+	AVFriendsOnly      = 4007 // 配置仅好友可呼叫，且双方非好友
+	AVMediaFailed      = 4008 // 媒体房创建或 Token 签发失败
+
 	// 审核 5000–5099
 	ModerationBlocked      = 5001 // 同步敏感词/规则拦截，拒绝发送
 	ModerationInvalidParam = 5002 // 审核管理接口参数非法
@@ -171,6 +181,22 @@ func Message(code int) string {
 		return "invalid push device param"
 	case PushDeviceNotFound:
 		return "push device not found"
+	case AVInvalidParam:
+		return "invalid av signaling param"
+	case AVCallNotFound:
+		return "av call not found"
+	case AVPermissionDenied:
+		return "av permission denied"
+	case AVBusy:
+		return "av user busy"
+	case AVStateConflict:
+		return "av call state conflict"
+	case AVNotParticipant:
+		return "not an av call participant"
+	case AVFriendsOnly:
+		return "av call friends only"
+	case AVMediaFailed:
+		return "av media room or token failed"
 	case ModerationBlocked:
 		return "message blocked by moderation"
 	case ModerationInvalidParam:

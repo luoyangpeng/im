@@ -50,6 +50,11 @@ const (
 	defaultDiscoveryHeartbeat             = 5 * time.Second
 	defaultGRPCDialTimeout                = 2 * time.Second
 	defaultModerationWordCacheTTL         = 30 * time.Second
+	defaultAVTimeoutSec             int   = 60
+	defaultAVMaxCallees             int   = 9
+	defaultAVTokenTTL                     = 2 * time.Hour
+	defaultAVCallTTL                      = 24 * time.Hour
+	defaultAVTimeoutScanInterval          = time.Second
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -68,6 +73,7 @@ type Config struct {
 	Bridge       BridgeConfig       `yaml:"bridge"`
 	Presence     PresenceConfig     `yaml:"presence"`
 	Moderation   ModerationConfig   `yaml:"moderation"`
+	AV           AVConfig           `yaml:"av"`
 	MQ           MQConfig           `yaml:"mq"`
 	Worker       WorkerConfig       `yaml:"worker"`
 	Log          LogConfig          `yaml:"log"`
@@ -207,6 +213,18 @@ type ModerationConfig struct {
 	WordCacheTTL time.Duration `yaml:"word_cache_ttl"` // 进程内敏感词缓存 TTL，默认 30s
 }
 
+// AVConfig 定义音视频通话信令参数（S12）。
+type AVConfig struct {
+	Enabled             bool          `yaml:"enabled"`               // 功能开关；关闭时信令返回内部错误
+	DefaultTimeoutSec   int           `yaml:"default_timeout_sec"`   // 默认振铃超时秒数，默认 60
+	MaxCallees          int           `yaml:"max_callees"`           // 单次邀请最多被叫数，默认 9
+	FriendsOnly         bool          `yaml:"friends_only"`          // 是否仅好友可呼叫，默认 false
+	TokenTTL            time.Duration `yaml:"token_ttl"`             // 媒体 Token 有效期，默认 2h
+	CallTTL             time.Duration `yaml:"call_ttl"`              // Redis 进行态兜底 TTL，默认 24h
+	TimeoutScanInterval time.Duration `yaml:"timeout_scan_interval"` // 分布式超时扫描间隔，默认 1s
+	Provider            string        `yaml:"provider"`              // 媒体适配器：mock（默认）
+}
+
 // MQConfig 定义异步消息队列参数（S9c 默认 Redis Streams）。
 type MQConfig struct {
 	Enabled       bool          `yaml:"enabled"`         // 是否启用 MQ；关闭时回调回退进程内队列
@@ -342,6 +360,16 @@ func Default() *Config {
 			Enabled:      true,
 			FailOpen:     true,
 			WordCacheTTL: defaultModerationWordCacheTTL,
+		},
+		AV: AVConfig{
+			Enabled:             true,
+			DefaultTimeoutSec:   defaultAVTimeoutSec,
+			MaxCallees:          defaultAVMaxCallees,
+			FriendsOnly:         false,
+			TokenTTL:            defaultAVTokenTTL,
+			CallTTL:             defaultAVCallTTL,
+			TimeoutScanInterval: defaultAVTimeoutScanInterval,
+			Provider:            "mock",
 		},
 		MQ: MQConfig{
 			Enabled:       true,
@@ -618,6 +646,24 @@ func (c *Config) Validate() error {
 	}
 	if c.Moderation.WordCacheTTL <= 0 {
 		c.Moderation.WordCacheTTL = defaultModerationWordCacheTTL
+	}
+	if c.AV.DefaultTimeoutSec <= 0 {
+		c.AV.DefaultTimeoutSec = defaultAVTimeoutSec
+	}
+	if c.AV.MaxCallees <= 0 {
+		c.AV.MaxCallees = defaultAVMaxCallees
+	}
+	if c.AV.TokenTTL <= 0 {
+		c.AV.TokenTTL = defaultAVTokenTTL
+	}
+	if c.AV.CallTTL <= 0 {
+		c.AV.CallTTL = defaultAVCallTTL
+	}
+	if c.AV.TimeoutScanInterval <= 0 {
+		c.AV.TimeoutScanInterval = defaultAVTimeoutScanInterval
+	}
+	if c.AV.Provider == "" {
+		c.AV.Provider = "mock"
 	}
 	if c.MQ.Driver == "" {
 		c.MQ.Driver = "redis_streams"

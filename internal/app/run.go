@@ -18,6 +18,7 @@ import (
 
 	"im/internal/admin"
 	"im/internal/auth"
+	"im/internal/avsignal"
 	"im/internal/bridge"
 	"im/internal/c2c"
 	"im/internal/callback"
@@ -181,6 +182,10 @@ func Run(cfg *config.Config, opt Options) error {
 	c2cSvc.SetModerationChecker(modSvc)
 	groupSvc.SetModerationChecker(modSvc)
 
+	avStore := avsignal.NewStore(db, rdb)
+	avSvc := avsignal.New(cfg, avStore, avsignal.MockAdapter{}, onlinePusher, logger, counters)
+	avSvc.SetRelationGuard(profileSvc)
+
 	var broker mq.Broker
 	if cfg.MQ.Enabled {
 		broker = mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
@@ -219,6 +224,7 @@ func Run(cfg *config.Config, opt Options) error {
 	gw.SetPresence(presenceSvc)
 	gw.SetPush(pushSvc)
 	gw.SetGroup(groupSvc)
+	gw.SetAV(avSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -268,6 +274,7 @@ func Run(cfg *config.Config, opt Options) error {
 	defer cancelRun()
 	go gw.WatchHeartbeat(runCtx)
 	cbDispatcher.Start(runCtx)
+	avSvc.Start(runCtx)
 	if cfg.Bridge.Enabled {
 		bridgeSvc.Start(runCtx)
 	}
@@ -367,6 +374,7 @@ func Run(cfg *config.Config, opt Options) error {
 	if workerRunner != nil {
 		workerRunner.Wait()
 	}
+	avSvc.Wait()
 	cbDispatcher.Wait()
 	if cfg.Bridge.Enabled {
 		bridgeSvc.Wait()

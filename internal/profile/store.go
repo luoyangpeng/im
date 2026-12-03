@@ -77,6 +77,7 @@ type DataStore interface {
 	AddBlacklist(ctx context.Context, sdkAppID, userID, peerID string, now time.Time) error
 	RemoveBlacklist(ctx context.Context, sdkAppID, userID, peerID string) error
 	IsBlocked(ctx context.Context, sdkAppID, userA, userB string) (bool, error)
+	IsFriend(ctx context.Context, sdkAppID, userA, userB string) (bool, error)
 }
 
 // Store 基于 MySQL 实现资料与关系链持久化。
@@ -447,6 +448,22 @@ LIMIT 1`, sdkAppID, RelationBlacklist, userA, userB, userB, userA).Scan(&hit)
 	}
 	if err != nil {
 		return false, fmt.Errorf("check blacklist: %w", err)
+	}
+	return true, nil
+}
+
+// IsFriend 判断双方是否存在双向好友关系（检查 userA→userB 的 friend 行即可，写入时成对插入）。
+func (s *Store) IsFriend(ctx context.Context, sdkAppID, userA, userB string) (bool, error) {
+	var hit int
+	err := s.db.QueryRowContext(ctx, `
+SELECT 1 FROM im_relations
+WHERE sdk_app_id = ? AND user_id = ? AND peer_id = ? AND type = ?
+LIMIT 1`, sdkAppID, userA, userB, RelationFriend).Scan(&hit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check friend: %w", err)
 	}
 	return true, nil
 }

@@ -209,6 +209,7 @@ docs/architecture/
 | 实现 | 通话状态机；MediaAdapter mock 或对接一路第三方 RTC |
 | 接口 | `av.invite/accept/reject/cancel/hangup`、`push.av.*`；可选 `room.*` |
 | 验收 | 两端信令走完；能用外部 Token 进媒体房（或 mock 通过） |
+| 子进度 | **S12 已完成**：`internal/avsignal` + 迁移 `00010`；`av.invite/accept/reject/cancel/hangup` + Redis 超时 ZSet；`MediaAdapter` mock；会议 `room.*` 留后续 |
 
 ### S13 管理后台 UI
 
@@ -259,9 +260,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核。下一优先 S12 音视频信令。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令。下一优先 S13 管理后台 UI 或 S14 Desk 人工 MVP。**
 
-完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -278,7 +279,7 @@ docs/architecture/
 [x] S9 服务拆分 / Presence / 推送与回调 Worker（含 sync.pull、S9a–S9d：Presence / Token / MQ Worker / cmd/conn RoutePush·Kick）
 [x] S10 多群类型（Public 审批 / Meeting 入群前历史 / AVChatRoom 弱持久广播 / role.set / transfer）
 [x] S11 审核（同步敏感词 / 异步多媒体撤回 / Admin 词库与命中）
-[ ] S12 音视频信令
+[x] S12 音视频信令（av.* 通话状态机 / MediaAdapter mock / 分布式超时；room.* 后续）
 [ ] S13 管理后台 UI
 [ ] S14 Desk 人工
 [ ] S15 Desk Bot

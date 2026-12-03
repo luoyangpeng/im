@@ -145,6 +145,11 @@ func (m *memProfileStore) RemoveBlacklist(_ context.Context, sdkAppID, userID, p
 	return nil
 }
 
+func (m *memProfileStore) IsFriend(_ context.Context, sdkAppID, userA, userB string) (bool, error) {
+	_, ok := m.rels[sdkAppID+":"+userA+":"+userB+":"+RelationFriend]
+	return ok, nil
+}
+
 func (m *memProfileStore) IsBlocked(_ context.Context, sdkAppID, userA, userB string) (bool, error) {
 	_, ab := m.rels[sdkAppID+":"+userA+":"+userB+":"+RelationBlacklist]
 	_, ba := m.rels[sdkAppID+":"+userB+":"+userA+":"+RelationBlacklist]

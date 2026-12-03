@@ -71,6 +71,14 @@ type Counters struct {
 	ModerationAsyncOK    atomic.Int64 // 异步审核通过累计次数
 	ModerationAsyncBlock atomic.Int64 // 异步审核违规处置累计次数
 	ModerationAsyncFail  atomic.Int64 // 异步审核失败累计次数
+	AVInviteOK           atomic.Int64 // 音视频邀请成功累计次数
+	AVInviteFail         atomic.Int64 // 音视频邀请失败累计次数
+	AVAcceptOK           atomic.Int64 // 音视频接听成功累计次数
+	AVRejectOK           atomic.Int64 // 音视频拒绝成功累计次数
+	AVCancelOK           atomic.Int64 // 音视频取消成功累计次数
+	AVHangupOK           atomic.Int64 // 音视频挂断成功累计次数
+	AVTimeoutOK          atomic.Int64 // 音视频超时推进累计次数
+	AVSignalFail         atomic.Int64 // 音视频信令其他失败累计次数
 }
 
 // Snapshot 返回当前各指标计数器的瞬时快照，键名统一使用 snake_case。
@@ -142,5 +150,13 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"moderation_async_ok":    c.ModerationAsyncOK.Load(),
 		"moderation_async_block": c.ModerationAsyncBlock.Load(),
 		"moderation_async_fail":  c.ModerationAsyncFail.Load(),
+		"av_invite_ok":           c.AVInviteOK.Load(),
+		"av_invite_fail":         c.AVInviteFail.Load(),
+		"av_accept_ok":           c.AVAcceptOK.Load(),
+		"av_reject_ok":           c.AVRejectOK.Load(),
+		"av_cancel_ok":           c.AVCancelOK.Load(),
+		"av_hangup_ok":           c.AVHangupOK.Load(),
+		"av_timeout_ok":          c.AVTimeoutOK.Load(),
+		"av_signal_fail":         c.AVSignalFail.Load(),
 	}
 }

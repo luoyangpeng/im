@@ -316,26 +316,32 @@ MySQL 表 `conversations`（S4）：
 
 索引：`{sdk_app_id, msg_id}`；`{sdk_app_id, created_at: -1}`；`{sdk_app_id, from_id, created_at: -1}`。
 
-### 3.11 av_calls / rooms（信令元数据）
+### 3.11 av_calls（信令元数据，物理表 `im_av_calls`，S12）
 
 ```json
 {
   "sdk_app_id": "10001",
   "call_id": "call_...",
-  "type": "video",
-  "caller": "u_1001",
+  "media_type": "audio|video",
+  "caller_id": "u_1001",
+  "callees": ["u_1002"],
   "participants": [
-    { "user_id": "u_1002", "state": "ringing|accepted|joined|left|rejected|busy|timeout|canceled", "updated_at": "ISODate" }
+    { "user_id": "u_1001", "role": "caller", "state": "accepted|left", "updated_at": "ISODate" },
+    { "user_id": "u_1002", "role": "callee", "state": "ringing|accepted|joined|left|rejected|busy|timeout|canceled", "updated_at": "ISODate" }
   ],
   "state": "calling|active|ended|canceled|failed",
   "media_room_id": "rtc_...",
+  "timeout_sec": 60,
   "timeout_at": "ISODate",
+  "end_reason": "hangup|cancel|reject|busy|timeout|failed|",
   "created_at": "ISODate",
+  "updated_at": "ISODate",
   "ended_at": null
 }
 ```
 
-索引：`unique(sdk_app_id, call_id)`；`{sdk_app_id, state, created_at: -1}`。
+索引：`unique(sdk_app_id, call_id)`；`{sdk_app_id, state, created_at}`；`{sdk_app_id, caller_id, created_at}`。  
+热路径进行态以 Redis `call:{app}:{call_id}` 为准；MySQL 在创建与终态落库，供通话详单查询。会议房间 `rooms` 表留待 `room.*` 切片。
 
 ### 3.12 desk_sessions
 
@@ -485,8 +491,9 @@ MySQL 表 `conversations`（S4）：
 | `idem:group:{app}:{group}:{from}:{client_msg_id}` | String(JSON) | 群聊发送去重 | 24h |
 | `rl:{app}:{user}:{api}` | String | 限流计数 | 窗口 |
 | `group_online:{app}:{group}` | Set | 直播群在线订阅（可选） | 会话级 |
-| `call:{app}:{call_id}` | Hash | 通话进行态与参与者状态 | 通话结束清理 |
-| `av:timeout:{app}` | ZSet | 分布式呼叫超时延迟队列（`score=deadline_ts`） | 触发后移除 |
+| `call:{app}:{call_id}` | String(JSON) | 通话进行态快照（含 participants / media_room_id / timeout_at） | 通话结束删除；兜底 TTL=`call_ttl` |
+| `av:user:{app}:{user}` | String | 用户当前进行中 `call_id`（忙线检测） | 通话结束删除；兜底 TTL=`call_ttl` |
+| `av:timeout:{app}` | ZSet | 分布式呼叫超时延迟队列（`member=call_id:user_id`，`score=deadline_unix_ms`） | 触发后移除 |
 | `desk:queue:{app}:{sg}` | List/ZSet | 技能组排队 | 会话结束清理 |
 | `desk:agent:{app}:{agent}` | Hash | 坐席并发与状态 | 心跳刷新 |
 | `desk:session:{app}:{sid}` | Hash | 会话热状态 | 结束短 TTL |

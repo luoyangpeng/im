@@ -493,13 +493,31 @@
 
 ### 2.6 音视频信令
 
+S12 落地 **1v1/多人通话信令**（`av.*`）；会议房间 `room.*` 为后续增强，本切片可不实现。
+
 | cmd | 说明 |
 | --- | --- |
-| `av.invite` / `av.accept` / `av.reject` / `av.cancel` / `av.hangup` | 通话 |
-| `av.timeout` / `av.busy` | 超时 / 忙线（服务端或对端） |
-| `room.create` / `room.join` / `room.leave` | 会议房间 |
-| `room.kick` / `room.mute` / `room.state` | 房间控制与状态同步 |
-| `push.av.*` / `push.room.*` | 信令下行 |
+| `av.invite` | 发起呼叫；服务端创建媒体房、签发主叫 Token，并向被叫下行 `push.av.invite` |
+| `av.accept` | 被叫接听；签发被叫 Token，向主叫下行 `push.av.accepted`，同账号其他端 `push.av.accepted_by_other` |
+| `av.reject` | 被叫拒绝；向主叫下行 `push.av.rejected`；全员拒绝则结束通话并回收媒体房 |
+| `av.cancel` | 主叫在无人接通前取消；向被叫下行 `push.av.canceled` 并回收媒体房 |
+| `av.hangup` | 接通后任一方挂断；向其余参与方下行 `push.av.hangup` 并关闭媒体房 |
+| `push.av.timeout` / `push.av.busy` | 服务端超时扫描 / 忙线通知 |
+| `room.create` / `room.join` / `room.leave` | 会议房间（后续） |
+| `room.kick` / `room.mute` / `room.state` | 房间控制与状态同步（后续） |
+
+```json
+// av.invite req: { "callees": ["u_b"], "media_type": "audio|video", "timeout_sec": 60, "extra": {} }
+// av.invite resp: { "call_id": "call_...", "media_type": "video", "room_id": "rtc_...", "token": "mock_...", "timeout_sec": 60, "timeout_at": "..." }
+// av.accept req: { "call_id": "call_..." }
+// av.accept resp: { "call_id": "...", "room_id": "rtc_...", "token": "mock_...", "media_type": "video", "caller": "u_a" }
+// av.reject / av.cancel / av.hangup req: { "call_id": "call_..." }
+// av.reject / av.cancel / av.hangup resp: { "call_id": "...", "state": "ended|canceled|failed" }
+// push.av.invite: { "call_id", "media_type", "caller", "callees", "room_id", "timeout_sec", "timeout_at", "extra" }
+// push.av.accepted / rejected / canceled / hangup / timeout / busy / accepted_by_other: 含 call_id、操作者 user_id、state 等
+```
+
+错误码（4000–4099）：`4001` 参数非法；`4002` 通话不存在；`4003` 无权操作；`4004` 忙线；`4005` 状态冲突；`4006` 非参与者；`4007` 仅好友可呼叫；`4008` 媒体房/Token 签发失败。
 
 ### 2.7 媒体上传辅助
 

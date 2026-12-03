@@ -60,6 +60,11 @@ func (s *Service) IsBlocked(ctx context.Context, sdkAppID, fromID, toID string) 
 	return s.store.IsBlocked(ctx, sdkAppID, fromID, toID)
 }
 
+// IsFriend 实现 avsignal.RelationGuard：判断双方是否为好友。
+func (s *Service) IsFriend(ctx context.Context, sdkAppID, userA, userB string) (bool, error) {
+	return s.store.IsFriend(ctx, sdkAppID, userA, userB)
+}
+
 // GetProfile 处理 profile.get：支持按 user_ids 批量查询用户资料（为空时查自己）。
 func (s *Service) GetProfile(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
 	var req struct {
