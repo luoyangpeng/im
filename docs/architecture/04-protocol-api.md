@@ -726,3 +726,16 @@ inviteCall() / joinRoom()   // 音视频信令封装
 ```
 
 内部全部转换为上文 `cmd` 帧；UI 层（类 TUIKit）只依赖 SDK，不直连协议细节。
+
+---
+
+## 7. 对内 gRPC（S9d Conn）
+
+Conn 节点注册 `discovery:conn:{node_id}`，对外暴露（仅内网）：
+
+| RPC | 说明 |
+| --- | --- |
+| `RoutePush(sdk_app_id, user_id, conn_id, exclude_conn_id, frame)` | 投递已编码下行帧；`conn_id` 空则本机该用户全部连接 |
+| `Kick(sdk_app_id, user_id, conn_id, reason)` | 下发 `push.auth.kick` 并延迟关闭；供跨节点互踢与 Admin 失效 |
+
+契约见 `api/proto/conn/v1/conn.proto`。

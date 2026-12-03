@@ -101,10 +101,16 @@ type PushHandler interface {
 // Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
 type Router interface {
 	SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error
-	RefreshOnline(ctx context.Context, sdkAppID, userID, deviceID string, ttl time.Duration) error
+	RefreshOnline(ctx context.Context, sdkAppID, userID, deviceID, connID string, ttl time.Duration) error
+	GetOnline(ctx context.Context, sdkAppID, userID string) ([]OnlineRoute, error)
 	ClearOnlineIfConn(ctx context.Context, sdkAppID, userID, connID string) error
 	SetSession(ctx context.Context, sdkAppID, userID, deviceID, connID string, ttl time.Duration) error
 	DelSessionIfConn(ctx context.Context, sdkAppID, userID, deviceID, connID string) error
+}
+
+// ClusterKicker 定义跨节点踢下线能力（由 connrpc.Cluster 实现）；为空时仅踢本机。
+type ClusterKicker interface {
+	KickMatching(sdkAppID, userID, reason string, match func(OnlineRoute) bool) int
 }
 
 // Server 为 WebSocket 接入网关，负责连接生命周期管理、帧分发、心跳巡检及本机下行推送。
@@ -120,6 +126,7 @@ type Server struct {
 	push     PushHandler
 	hub      *Hub
 	routes   Router
+	cluster  ClusterKicker
 	log      *slog.Logger
 	metrics  *metrics.Counters
 	upgrader websocket.Upgrader
@@ -187,6 +194,11 @@ func (s *Server) SetGroup(svc GroupHandler) {
 // SetPresence 注入 Presence 业务处理器（由 cmd/im 在启动装配阶段调用）。
 func (s *Server) SetPresence(svc PresenceHandler) {
 	s.presence = svc
+}
+
+// SetClusterKicker 注入跨节点踢人能力（S9d）；登录多端策略会同时踢远端旧连接。
+func (s *Server) SetClusterKicker(k ClusterKicker) {
+	s.cluster = k
 }
 
 // SetPush 注入推送设备 Token 业务处理器（由 cmd/im 在启动装配阶段调用）。
@@ -320,7 +332,7 @@ func (s *Server) refreshSessionRoutes(c *Conn, sess Session, force bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	ttl := s.cfg.Heartbeat.ServerTimeout * 2
-	if err := s.routes.RefreshOnline(ctx, sess.SDKAppID, sess.UserID, sess.DeviceID, ttl); err != nil {
+	if err := s.routes.RefreshOnline(ctx, sess.SDKAppID, sess.UserID, sess.DeviceID, c.ID, ttl); err != nil {
 		s.log.Warn("refresh online route failed",
 			"sdk_app_id", sess.SDKAppID,
 			"user", sess.UserID,
@@ -544,7 +556,7 @@ func (s *Server) handleLogin(c *Conn, f *Frame) {
 		return
 	}
 
-	// 按配置策略踢掉同账号旧连接
+	// 按配置策略踢掉同账号旧连接（本机 Hub + 跨节点 Cluster）
 	policy := s.auth.MultiLoginPolicy()
 	switch policy {
 	case config.MultiLoginKickSamePlatform:
@@ -553,11 +565,23 @@ func (s *Server) handleLogin(c *Conn, f *Frame) {
 				s.kickConn(old, "same_platform_login")
 			}
 		}
+		if s.cluster != nil {
+			localNode := s.cfg.Server.NodeID
+			s.cluster.KickMatching(sdkAppID, userID, "same_platform_login", func(r OnlineRoute) bool {
+				return r.Platform == platform && r.ConnID != c.ID && r.NodeID != localNode
+			})
+		}
 	case config.MultiLoginKickAll:
 		for _, old := range s.hub.FindByUser(sdkAppID, userID) {
 			if old.ID != c.ID {
 				s.kickConn(old, "kick_all_login")
 			}
+		}
+		if s.cluster != nil {
+			localNode := s.cfg.Server.NodeID
+			s.cluster.KickMatching(sdkAppID, userID, "kick_all_login", func(r OnlineRoute) bool {
+				return r.ConnID != c.ID && r.NodeID != localNode
+			})
 		}
 	case config.MultiLoginAllowMulti:
 	}
@@ -572,11 +596,15 @@ func (s *Server) handleLogin(c *Conn, f *Frame) {
 	if s.routes != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		ttl := s.cfg.Heartbeat.ServerTimeout * 2
+		now := time.Now().UTC().Unix()
 		if err := s.routes.SetOnline(ctx, sdkAppID, userID, OnlineRoute{
+			RegionID: s.cfg.Server.RegionID,
 			NodeID:   s.cfg.Server.NodeID,
 			ConnID:   c.ID,
 			DeviceID: deviceID,
 			Platform: platform,
+			LastHB:   now,
+			ExpireAt: now + int64(ttl.Seconds()),
 		}, ttl); err != nil {
 			s.log.Warn("set online route failed",
 				"sdk_app_id", sdkAppID,
@@ -890,22 +918,36 @@ func (s *Server) replyCode(c *Conn, req *Frame, code int, msg string, body any) 
 	c.Send(data)
 }
 
-// PushToUser 实现 c2c.Pusher：向指定租户与用户在本机的全部已登录连接投递下行推送帧。
-// 返回成功入队的连接数；本方法严格非阻塞。
-func (s *Server) PushToUser(sdkAppID, userID, cmd, pushID string, body any) int {
-	return s.PushToUserExcept(sdkAppID, userID, "", cmd, pushID, body)
-}
-
-// PushToUserExcept 向指定用户在排除 excludeConnID 后的其余本机连接投递下行推送帧（用于发送方多端回显）。
-func (s *Server) PushToUserExcept(sdkAppID, userID, excludeConnID, cmd, pushID string, body any) int {
+// BuildPushFrame 构建并编码下行推送帧，供集群推送复用。
+func (s *Server) BuildPushFrame(cmd, sdkAppID, userID, pushID string, body any) ([]byte, error) {
 	frame, err := Push(cmd, sdkAppID, userID, pushID, body)
 	if err != nil {
-		s.log.Error("build push failed", "sdk_app_id", sdkAppID, "user", userID, "cmd", cmd, "err", err)
+		return nil, err
+	}
+	return EncodeFrame(frame)
+}
+
+// DeliverFrame 将已编码帧投递到本机目标连接（connID 为空则投递该用户全部连接）。
+// 返回成功入队的连接数；本方法严格非阻塞。
+func (s *Server) DeliverFrame(sdkAppID, userID, connID, excludeConnID string, frame []byte) int {
+	if len(frame) == 0 {
 		return 0
 	}
-	data, err := EncodeFrame(frame)
-	if err != nil {
-		s.log.Error("encode push failed", "sdk_app_id", sdkAppID, "user", userID, "cmd", cmd, "err", err)
+	if connID != "" {
+		c := s.hub.Get(connID)
+		if c == nil {
+			return 0
+		}
+		sess := c.Session()
+		if !sess.LoggedIn || sess.SDKAppID != sdkAppID || sess.UserID != userID {
+			return 0
+		}
+		if excludeConnID != "" && c.ID == excludeConnID {
+			return 0
+		}
+		if c.Send(frame) {
+			return 1
+		}
 		return 0
 	}
 	conns := s.hub.FindByUser(sdkAppID, userID)
@@ -914,20 +956,56 @@ func (s *Server) PushToUserExcept(sdkAppID, userID, excludeConnID, cmd, pushID s
 		if excludeConnID != "" && c.ID == excludeConnID {
 			continue
 		}
-		if c.Send(data) {
+		if c.Send(frame) {
 			n++
 		}
 	}
 	return n
 }
 
-// KickUser 踢掉指定租户下目标用户在本机的全部在线连接（供 Admin 账号失效吊销调用）。
-func (s *Server) KickUser(sdkAppID, userID, reason string) int {
+// KickLocal 踢掉本机目标连接（connID 为空则踢该用户全部连接）。
+func (s *Server) KickLocal(sdkAppID, userID, connID, reason string) int {
+	if connID != "" {
+		c := s.hub.Get(connID)
+		if c == nil {
+			return 0
+		}
+		sess := c.Session()
+		if !sess.LoggedIn || sess.SDKAppID != sdkAppID || sess.UserID != userID {
+			return 0
+		}
+		s.kickConn(c, reason)
+		return 1
+	}
 	conns := s.hub.FindByUser(sdkAppID, userID)
 	for _, c := range conns {
 		s.kickConn(c, reason)
 	}
 	return len(conns)
+}
+
+// PushToUser 实现 c2c.Pusher：向指定租户与用户在本机的全部已登录连接投递下行推送帧。
+// 返回成功入队的连接数；本方法严格非阻塞。集群场景请注入 connrpc.Cluster 作为 Pusher。
+func (s *Server) PushToUser(sdkAppID, userID, cmd, pushID string, body any) int {
+	return s.PushToUserExcept(sdkAppID, userID, "", cmd, pushID, body)
+}
+
+// PushToUserExcept 向指定用户在排除 excludeConnID 后的其余本机连接投递下行推送帧（用于发送方多端回显）。
+func (s *Server) PushToUserExcept(sdkAppID, userID, excludeConnID, cmd, pushID string, body any) int {
+	data, err := s.BuildPushFrame(cmd, sdkAppID, userID, pushID, body)
+	if err != nil {
+		s.log.Error("build push failed", "sdk_app_id", sdkAppID, "user", userID, "cmd", cmd, "err", err)
+		return 0
+	}
+	return s.DeliverFrame(sdkAppID, userID, "", excludeConnID, data)
+}
+
+// KickUser 踢掉指定租户下目标用户的在线连接；若已注入 ClusterKicker 则同时踢远端。
+func (s *Server) KickUser(sdkAppID, userID, reason string) int {
+	if s.cluster != nil {
+		return s.cluster.KickMatching(sdkAppID, userID, reason, nil)
+	}
+	return s.KickLocal(sdkAppID, userID, "", reason)
 }
 
 // WatchHeartbeat 定期巡检本机所有连接的心跳活跃时间，超时连接将被主动关闭并触发清理；

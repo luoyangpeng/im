@@ -494,6 +494,8 @@ MySQL 表 `conversations`（S4）：
 | `mq:im.callback` | Stream | S9c Redis Streams：异步第三方回调（逻辑 topic `im.callback`） | 可配 MAXLEN |
 | `mq:im.msg.push.dlq` | Stream | `im.msg.push` 死信 | 长期 |
 | `mq:im.callback.dlq` | Stream | `im.callback` 死信 | 长期 |
+| `discovery:conn:{node_id}` | String(JSON) | S9d Conn 节点租约：`{node_id,grpc_addr,region_id,updated_at}` | `discovery_ttl`（默认 15s，心跳续约） |
+| `discovery:conn:index` | Set | 已注册 Conn `node_id` 索引（Resolve 时清理僵尸成员） | 无（随成员删减） |
 
 ---
 
@@ -547,7 +549,14 @@ MySQL 表 `conversations`（S4）：
 }
 ```
 
-- 本机 Hub 快路径仍由业务进程直接 `PushToUser`；MQ 用于跨节点补偿（后续 RoutePush）与离线 stub / 异步回调持久化重试。
+- 开启 `server.grpc_addr` 后，业务/Worker 的 `PushToUser` 经 `online:*` + 服务发现按 `node_id` 调用目标 Conn `RoutePush`；MQ `im.msg.push` 仍作补偿与离线 stub / 异步回调持久化重试。
+
+### 5.2 S9d 落地（Conn 拆分 + RoutePush / Kick）
+
+- **进程**：`cmd/conn`（接入层，须配置 `grpc_addr`；默认不同进程消费 MQ）与 `cmd/im`（可同进程开启 gRPC）；`cmd/worker` 经发现调用远端 `RoutePush`
+- **Proto**：`api/proto/conn/v1/conn.proto` → `ConnInternal.RoutePush` / `Kick`
+- **路由**：`online` 条目含 `region_id` / `last_hb` / `expire_at`；读取时过滤过期与失活 `node_id`，并异步 `HDEL` 僵尸 field
+- **推送路径**：查 `online` → 本机 `DeliverFrame` / 远端 gRPC `RoutePush(frame)`；登录多端策略对本机 Hub + 远端 `Kick` 一并生效
 
 ---
 

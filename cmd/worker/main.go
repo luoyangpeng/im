@@ -1,4 +1,5 @@
-// worker 是 IM 异步任务消费者进程（S9c）：消费 im.msg.push 与 im.callback。
+// worker 是 IM 异步任务消费者进程（S9c/S9d）：消费 im.msg.push 与 im.callback。
+// 开启集群时通过服务发现 + RoutePush 跨节点投递；无本机 Hub。
 // 用法：worker -config configs/config.yaml
 package main
 
@@ -16,6 +17,9 @@ import (
 
 	"im/internal/callback"
 	"im/internal/config"
+	"im/internal/connrpc"
+	"im/internal/discovery"
+	"im/internal/gateway"
 	"im/internal/mq"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
@@ -73,8 +77,26 @@ func main() {
 	pushStore := push.NewStore(db)
 	pushSvc := push.New(pushStore, logger, counters)
 
-	// 独立 worker 无本机 Hub，仅做离线 stub；跨节点 RoutePush 留给后续子刀。
-	runner := worker.New(cfg, broker, nil, pushSvc, cbDispatcher, logger, counters)
+	var mqPusher worker.OnlinePusher
+	var pool *connrpc.ClientPool
+	routes := gateway.NewRouteStore(rdb)
+	registry := discovery.NewRegistry(rdb, cfg.Server.DiscoveryTTL)
+	pool = connrpc.NewClientPool(registry, cfg.Server.GRPCDialTimeout)
+	defer pool.Close()
+	cluster := connrpc.NewCluster(
+		cfg.Server.NodeID,
+		connrpc.NoopLocal{},
+		connrpc.GatewayFrames{},
+		routes,
+		registry,
+		pool,
+		logger,
+		counters,
+	)
+	mqPusher = cluster
+	logger.Info("worker cluster RoutePush enabled")
+
+	runner := worker.New(cfg, broker, mqPusher, pushSvc, cbDispatcher, logger, counters)
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()

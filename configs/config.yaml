@@ -5,6 +5,17 @@ server:
   ws_path: "/ws"
   # 节点唯一标识（环境变量 IM_NODE_ID 覆盖）
   node_id: "im-1"
+  # 机房/区域标识，写入 online 路由
+  region_id: "r1"
+  # 对内 gRPC 监听（S9d RoutePush/Kick）；为空则仅本机推送。环境变量 IM_GRPC_ADDR 覆盖
+  # cmd/conn 必须配置；多副本示例：节点1 :9080、节点2 :9081
+  grpc_addr: ":9080"
+  # 注册到服务发现的地址；为空时由 grpc_addr 推导（:9080 -> 127.0.0.1:9080）
+  grpc_advertise_addr: ""
+  # Conn 节点 Redis 服务发现租约与心跳
+  discovery_ttl: 15s
+  discovery_heartbeat: 5s
+  grpc_dial_timeout: 2s
   read_timeout: 10s
   write_timeout: 10s
   shutdown_timeout: 10s

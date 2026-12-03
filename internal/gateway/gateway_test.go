@@ -44,8 +44,19 @@ func (r *mockRouter) SetOnline(_ context.Context, sdkAppID, userID string, route
 	return nil
 }
 
-func (r *mockRouter) RefreshOnline(_ context.Context, _, _, _ string, _ time.Duration) error {
+func (r *mockRouter) RefreshOnline(_ context.Context, _, _, _, _ string, _ time.Duration) error {
 	return nil
+}
+
+func (r *mockRouter) GetOnline(_ context.Context, sdkAppID, userID string) ([]OnlineRoute, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.online[sdkAppID+":"+userID]
+	out := make([]OnlineRoute, 0, len(m))
+	for _, route := range m {
+		out = append(out, route)
+	}
+	return out, nil
 }
 
 func (r *mockRouter) ClearOnlineIfConn(_ context.Context, sdkAppID, userID, connID string) error {

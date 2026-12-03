@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package im.conn.v1;
+
+option go_package = "im/api/gen/conn/v1;connv1";
+
+// ConnInternal 为接入层对内 gRPC：跨节点下行推送与踢下线。
+service ConnInternal {
+  // RoutePush 将已编码的下行帧投递到本机目标连接。
+  rpc RoutePush(RoutePushRequest) returns (RoutePushResponse);
+  // Kick 向本机目标连接下发踢下线并延迟优雅关闭。
+  rpc Kick(KickRequest) returns (KickResponse);
+}
+
+// RoutePushRequest 指定租户、用户与可选 conn_id 的下行投递请求。
+message RoutePushRequest {
+  string sdk_app_id = 1;
+  string user_id = 2;
+  // conn_id 非空时仅投递该连接；为空时投递该用户在本机全部连接。
+  string conn_id = 3;
+  // exclude_conn_id 非空时跳过该连接（发送方多端回显排除）。
+  string exclude_conn_id = 4;
+  // frame 为已 EncodeFrame 的完整下行 JSON 帧字节。
+  bytes frame = 5;
+}
+
+// RoutePushResponse 返回成功入队的连接数。
+message RoutePushResponse {
+  int32 delivered = 1;
+}
+
+// KickRequest 指定租户、用户与可选 conn_id 的踢下线请求。
+message KickRequest {
+  string sdk_app_id = 1;
+  string user_id = 2;
+  // conn_id 非空时仅踢该连接；为空时踢该用户在本机全部连接。
+  string conn_id = 3;
+  string reason = 4;
+}
+
+// KickResponse 返回实际踢下线的连接数。
+message KickResponse {
+  int32 kicked = 1;
+}

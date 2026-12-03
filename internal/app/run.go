@@ -1,0 +1,368 @@
+// Package app 提供 IM/Conn 进程的 Composition Root 装配（S9d 起 cmd/im 与 cmd/conn 共用）。
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
+
+	"im/internal/admin"
+	"im/internal/auth"
+	"im/internal/bridge"
+	"im/internal/c2c"
+	"im/internal/callback"
+	"im/internal/config"
+	"im/internal/connrpc"
+	"im/internal/conversation"
+	"im/internal/discovery"
+	"im/internal/gateway"
+	"im/internal/group"
+	"im/internal/media"
+	"im/internal/mq"
+	applog "im/internal/pkg/log"
+	"im/internal/pkg/metrics"
+	"im/internal/pkg/migrate"
+	"im/internal/presence"
+	"im/internal/profile"
+	"im/internal/push"
+	"im/internal/tencentim"
+	"im/internal/worker"
+)
+
+// Options 控制进程角色差异。
+type Options struct {
+	// Name 用于日志标识，如 "im" / "conn"。
+	Name string
+	// DisableInProcessWorker 为 true 时即使配置开启也不启动同进程 MQ 消费（cmd/conn 默认）。
+	DisableInProcessWorker bool
+}
+
+// Run 加载依赖、装配业务域、启动 HTTP/WS/gRPC 并阻塞至信号退出。
+func Run(cfg *config.Config, opt Options) error {
+	if opt.Name == "" {
+		opt.Name = "im"
+	}
+	logger := applog.New(cfg.Log.Level)
+	counters := &metrics.Counters{}
+	ctx := context.Background()
+
+	db, err := sql.Open("mysql", cfg.MySQL.DSN)
+	if err != nil {
+		return fmt.Errorf("mysql open: %w", err)
+	}
+	db.SetMaxOpenConns(cfg.MySQL.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.MySQL.MaxIdleConns)
+	db.SetConnMaxLifetime(cfg.MySQL.ConnMaxLifetime)
+
+	mysqlCtx, cancelMySQL := context.WithTimeout(ctx, 5*time.Second)
+	if err := db.PingContext(mysqlCtx); err != nil {
+		cancelMySQL()
+		_ = db.Close()
+		return fmt.Errorf("mysql ping: %w", err)
+	}
+	cancelMySQL()
+
+	if cfg.MySQL.AutoMigrate {
+		migCtx, cancelMig := context.WithTimeout(ctx, 30*time.Second)
+		results, err := migrate.Up(migCtx, db, logger)
+		cancelMig()
+		if err != nil {
+			_ = db.Close()
+			return fmt.Errorf("mysql auto migrate: %w", err)
+		}
+		for _, r := range results {
+			logger.Info("mysql migration applied", "version", r.Source.Version, "path", r.Source.Path, "duration", r.Duration.String())
+		}
+	}
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr:     cfg.Redis.Addr,
+		Password: cfg.Redis.Password,
+		DB:       cfg.Redis.DB,
+	})
+	redisCtx, cancelRedis := context.WithTimeout(ctx, 5*time.Second)
+	if err := rdb.Ping(redisCtx).Err(); err != nil {
+		cancelRedis()
+		_ = db.Close()
+		_ = rdb.Close()
+		return fmt.Errorf("redis ping: %w", err)
+	}
+	cancelRedis()
+
+	authSvc := auth.New(cfg)
+	authSvc.SetRevocationStore(auth.NewRedisRevocationStore(rdb))
+	routes := gateway.NewRouteStore(rdb)
+	gw := gateway.NewServer(cfg, authSvc, routes, logger, counters)
+
+	var (
+		registry   *discovery.Registry
+		clientPool *connrpc.ClientPool
+		cluster    *connrpc.Cluster
+		grpcServer *connrpc.Server
+		grpcLis    net.Listener
+	)
+	if cfg.Server.GRPCAddr != "" {
+		registry = discovery.NewRegistry(rdb, cfg.Server.DiscoveryTTL)
+		clientPool = connrpc.NewClientPool(registry, cfg.Server.GRPCDialTimeout)
+		cluster = connrpc.NewCluster(cfg.Server.NodeID, gw, gw, routes, registry, clientPool, logger, counters)
+		gw.SetClusterKicker(cluster)
+		grpcServer = connrpc.NewServer(gw, logger, counters)
+	}
+
+	// 业务 Pusher：开启 gRPC 时走集群路由，否则保持本机 Hub。
+	var onlinePusher interface {
+		PushToUser(sdkAppID, userID, cmd, pushID string, body any) int
+		PushToUserExcept(sdkAppID, userID, excludeConnID, cmd, pushID string, body any) int
+	} = gw
+	var userKicker admin.UserKicker = gw
+	if cluster != nil {
+		onlinePusher = cluster
+		userKicker = cluster
+	}
+
+	c2cStore := c2c.NewStore(db, rdb)
+	c2cSvc := c2c.New(cfg, c2cStore, onlinePusher, logger, counters)
+
+	convStore := conversation.NewStore(db, rdb)
+	convSvc := conversation.New(cfg, convStore, onlinePusher, logger, counters)
+	c2cSvc.SetConversationHook(convSvc)
+
+	mediaStore := media.NewStore(rdb)
+	mediaSvc := media.New(cfg, mediaStore, logger, counters)
+
+	cbDispatcher := callback.New(cfg, logger, counters)
+	c2cSvc.SetBeforeSendHook(cbDispatcher)
+	c2cSvc.AddAfterSendHook(cbDispatcher)
+
+	var broker mq.Broker
+	if cfg.MQ.Enabled {
+		broker = mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
+		cbDispatcher.SetBroker(broker)
+		c2cSvc.SetMsgPushPublisher(&c2c.MQMsgPushPublisher{Broker: broker, Topic: cfg.MQ.TopicMsgPush})
+	}
+
+	profileStore := profile.NewStore(db)
+	profileSvc := profile.New(profileStore, onlinePusher, logger, counters)
+	profileSvc.SetEventNotifier(cbDispatcher)
+	c2cSvc.SetRelationChecker(profileSvc)
+
+	presenceStore := presence.NewStore(rdb)
+	presenceSvc := presence.New(cfg, presenceStore, routes, logger, counters)
+
+	pushStore := push.NewStore(db)
+	pushSvc := push.New(pushStore, logger, counters)
+
+	groupStore := group.NewStore(db, rdb)
+	groupSvc := group.New(cfg, groupStore, onlinePusher, logger, counters)
+	groupSvc.SetConversationHook(convSvc)
+
+	adminStore := admin.NewStore(db, rdb)
+	adminHandler := admin.NewHandler(cfg, adminStore, authSvc, userKicker, c2cSvc, cbDispatcher, logger, counters)
+	adminHandler.SetProfileAdmin(profileSvc)
+	adminHandler.SetPushDeviceAdmin(pushSvc)
+
+	var txSender bridge.TencentSender
+	if cfg.Bridge.TencentSDKAppID != "" && cfg.Bridge.TencentSecretKey != "" {
+		txSender = tencentim.NewClient(
+			cfg.Bridge.TencentAPIBaseURL,
+			cfg.Bridge.TencentSDKAppID,
+			cfg.Bridge.TencentSecretKey,
+			cfg.Bridge.TencentAdminUser,
+		)
+	}
+	bridgeStore := bridge.NewStore(rdb)
+	bridgeSvc := bridge.New(cfg, bridgeStore, c2cSvc, txSender, logger, counters)
+	adminHandler.SetBridgeRouteAdmin(bridgeSvc)
+	if cfg.Bridge.Enabled {
+		c2cSvc.AddAfterSendHook(bridgeSvc)
+		c2cSvc.AddAfterRevokeHook(bridgeSvc)
+	}
+
+	gw.SetC2C(c2cSvc)
+	gw.SetConversation(convSvc)
+	gw.SetMedia(mediaSvc)
+	gw.SetProfile(profileSvc)
+	gw.SetPresence(presenceSvc)
+	gw.SetPush(pushSvc)
+	gw.SetGroup(groupSvc)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		hctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		status := http.StatusOK
+		body := map[string]any{
+			"status":  "ok",
+			"role":    opt.Name,
+			"node_id": cfg.Server.NodeID,
+			"metrics": counters.Snapshot(),
+		}
+		if err := db.PingContext(hctx); err != nil {
+			logger.Warn("healthz mysql degraded", "err", err)
+			status = http.StatusServiceUnavailable
+			body["status"] = "degraded"
+			body["mysql"] = "unavailable"
+		}
+		if err := rdb.Ping(hctx).Err(); err != nil {
+			logger.Warn("healthz redis degraded", "err", err)
+			status = http.StatusServiceUnavailable
+			body["status"] = "degraded"
+			body["redis"] = "unavailable"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(counters.Snapshot())
+	})
+	mux.HandleFunc(cfg.Server.WSPath, gw.HandleWS)
+	mux.Handle("/v1/admin/", adminHandler)
+	if cfg.Bridge.Enabled {
+		mux.HandleFunc("/v1/bridge/tencent/callback", bridgeSvc.ServeTencentCallback)
+	}
+
+	httpServer := &http.Server{
+		Addr:         cfg.Server.HTTPAddr,
+		Handler:      mux,
+		ReadTimeout:  cfg.Server.ReadTimeout,
+		WriteTimeout: cfg.Server.WriteTimeout,
+	}
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	go gw.WatchHeartbeat(runCtx)
+	cbDispatcher.Start(runCtx)
+	if cfg.Bridge.Enabled {
+		bridgeSvc.Start(runCtx)
+	}
+
+	if cfg.Server.GRPCAddr != "" && registry != nil && grpcServer != nil {
+		lis, err := net.Listen("tcp", cfg.Server.GRPCAddr)
+		if err != nil {
+			cancelRun()
+			_ = db.Close()
+			_ = rdb.Close()
+			return fmt.Errorf("listen grpc %s: %w", cfg.Server.GRPCAddr, err)
+		}
+		grpcLis = lis
+		advertise := cfg.Server.GRPCAdvertiseAddr
+		if advertise == "" {
+			advertise = advertiseGRPCAddr(cfg.Server.GRPCAddr)
+		}
+		nodeInfo := discovery.NodeInfo{
+			NodeID:   cfg.Server.NodeID,
+			GRPCAddr: advertise,
+			RegionID: cfg.Server.RegionID,
+		}
+		go registry.RunHeartbeat(runCtx, nodeInfo, cfg.Server.DiscoveryHeartbeat)
+		go func() {
+			if err := grpcServer.Serve(lis); err != nil {
+				logger.Error("grpc serve failed", "err", err)
+				os.Exit(1)
+			}
+		}()
+		logger.Info("conn discovery registered", "node_id", nodeInfo.NodeID, "grpc_addr", nodeInfo.GRPCAddr)
+	}
+
+	var workerRunner *worker.Runner
+	workerEnabled := cfg.MQ.Enabled && cfg.Worker.Enabled && broker != nil && !opt.DisableInProcessWorker
+	if workerEnabled {
+		var mqPusher worker.OnlinePusher = onlinePusher
+		workerRunner = worker.New(cfg, broker, mqPusher, pushSvc, cbDispatcher, logger, counters)
+		workerRunner.Start(runCtx)
+		logger.Info("in-process worker started", "msg_push", cfg.MQ.TopicMsgPush, "callback", cfg.MQ.TopicCallback)
+	}
+
+	go func() {
+		logger.Info(opt.Name+" started",
+			"addr", cfg.Server.HTTPAddr,
+			"ws", cfg.Server.WSPath,
+			"node", cfg.Server.NodeID,
+			"grpc", cfg.Server.GRPCAddr,
+			"mq", cfg.MQ.Enabled,
+		)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Error("http serve failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	sig := <-sigCh
+	logger.Info("shutting down", "signal", sig.String(), "role", opt.Name)
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+	defer cancelShutdown()
+
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("http server shutdown", "err", err)
+	}
+	if grpcServer != nil {
+		done := make(chan struct{})
+		go func() {
+			grpcServer.GracefulStop()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-shutdownCtx.Done():
+			grpcServer.Stop()
+		}
+	}
+	if grpcLis != nil {
+		_ = grpcLis.Close()
+	}
+	cancelRun()
+	if registry != nil {
+		dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = registry.Deregister(dctx, cfg.Server.NodeID)
+		dcancel()
+	}
+	gw.CloseAll()
+	if err := gw.Wait(shutdownCtx); err != nil {
+		logger.Warn("gateway drain timeout", "err", err)
+	}
+	if workerRunner != nil {
+		workerRunner.Wait()
+	}
+	cbDispatcher.Wait()
+	if cfg.Bridge.Enabled {
+		bridgeSvc.Wait()
+	}
+	if clientPool != nil {
+		_ = clientPool.Close()
+	}
+	if err := db.Close(); err != nil {
+		logger.Warn("mysql close", "err", err)
+	}
+	if err := rdb.Close(); err != nil {
+		logger.Warn("redis close", "err", err)
+	}
+	logger.Info("bye", "role", opt.Name)
+	return nil
+}
+
+// advertiseGRPCAddr 将 ":9080" 形式补全为 127.0.0.1:9080，便于同机多进程联调。
+func advertiseGRPCAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "0.0.0.0" {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
+}

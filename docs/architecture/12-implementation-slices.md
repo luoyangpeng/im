@@ -180,7 +180,7 @@ docs/architecture/
 | 实现 | 接入层与业务层内部 gRPC 拆分（服务发现注册 `node_id`、跨节点 `RoutePush` / `Kick`）；自定义状态（`presence:*` 与 `online:*` 职责分离）；MQ 承接 `im.msg.push`（含发送方多端回显与离线厂商通知）与 `im.callback`（`AfterSendMsg` 等异步重试与 DLQ）；断网重连 `sync.pull` 增量同步；客户端 `push.token.register` / `unregister`（按 `(sdk_app_id, vendor, token)` 防串推） |
 | 接口 | `presence.set/query`、`sync.pull`、`push.token.register/unregister`；内部 gRPC `RoutePush`/`Kick`；MQ `im.msg.push`、`im.callback` |
 | 验收 | 多副本 Conn 跨节点互踢与推送成功；用户假在线/离线后上线可通过 `sync.pull` 补齐消息；配置通道时能收到离线通知；异步回调按指数退避重试并入 DLQ |
-| 子进度 | **S9a Presence / S9b push.token / S9c MQ Worker 已完成**：Redis Streams 承接 `im.msg.push`/`im.callback`，失败重试入 DLQ，`cmd/worker` 与同进程 Worker；离线推送为 stub。待做：服务拆分（`cmd/conn` + gRPC RoutePush/Kick） |
+| 子进度 | **S9a–S9d 已完成**：Presence / push.token / MQ Worker；`cmd/conn` + Redis 发现 + gRPC `RoutePush`/`Kick` 跨节点推送与互踢；离线推送仍为 stub。S9 整体可勾选 |
 
 ### S10 群类型扩展
 
@@ -258,9 +258,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9a/S9b/S9c（Presence / Token / MQ Worker）。下一优先 S9d 服务拆分（`cmd/conn` + RoutePush/Kick）。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）。下一优先 S11 内容审核或 S12 音视频信令。**
 
-完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -274,7 +274,7 @@ docs/architecture/
 [x] S6 Work 群
 [x] S7 Admin REST + 回调基础
 [x] S8 关系链与资料
-[ ] S9 服务拆分 / Presence / 推送与回调 Worker（已完成：sync.pull、S9a/S9b/S9c；待做：服务拆分 RoutePush/Kick）
+[x] S9 服务拆分 / Presence / 推送与回调 Worker（含 sync.pull、S9a–S9d：Presence / Token / MQ Worker / cmd/conn RoutePush·Kick）
 [x] S10 多群类型（Public 审批 / Meeting 入群前历史 / AVChatRoom 弱持久广播 / role.set / transfer）
 [ ] S11 审核
 [ ] S12 音视频信令

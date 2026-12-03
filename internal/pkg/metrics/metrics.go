@@ -62,6 +62,10 @@ type Counters struct {
 	MQDLQ                atomic.Int64 // MQ 进入死信累计次数
 	OfflinePushStub      atomic.Int64 // 离线推送 stub 触发累计次数
 	Kick                 atomic.Int64 // 触发踢下线累计次数
+	RoutePushOK          atomic.Int64 // 本机处理 RoutePush 成功次数
+	RoutePushDelivered   atomic.Int64 // RoutePush 成功入队连接数累计
+	RoutePushFail        atomic.Int64 // 远端 RoutePush 调用失败次数
+	RemoteKickOK         atomic.Int64 // 本机处理远端 Kick 成功次数
 }
 
 // Snapshot 返回当前各指标计数器的瞬时快照，键名统一使用 snake_case。
@@ -124,5 +128,9 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"mq_dlq":                 c.MQDLQ.Load(),
 		"offline_push_stub":      c.OfflinePushStub.Load(),
 		"kick":                   c.Kick.Load(),
+		"route_push_ok":          c.RoutePushOK.Load(),
+		"route_push_delivered":   c.RoutePushDelivered.Load(),
+		"route_push_fail":        c.RoutePushFail.Load(),
+		"remote_kick_ok":         c.RemoteKickOK.Load(),
 	}
 }

@@ -46,6 +46,9 @@ const (
 	defaultMQReadCount              int64 = 16
 	defaultMQBlock                        = 2 * time.Second
 	defaultMQRetryMax                     = 3
+	defaultDiscoveryTTL                   = 15 * time.Second
+	defaultDiscoveryHeartbeat             = 5 * time.Second
+	defaultGRPCDialTimeout                = 2 * time.Second
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -70,14 +73,20 @@ type Config struct {
 
 // ServerConfig 定义 HTTP/WebSocket 监听、超时与连接安全参数。
 type ServerConfig struct {
-	HTTPAddr        string        `yaml:"http_addr"`         // HTTP 监听地址，如 ":8080"
-	WSPath          string        `yaml:"ws_path"`           // WebSocket 接入路径，如 "/ws"
-	NodeID          string        `yaml:"node_id"`           // 接入节点唯一标识，用于在线路由
-	ReadTimeout     time.Duration `yaml:"read_timeout"`      // HTTP 读超时
-	WriteTimeout    time.Duration `yaml:"write_timeout"`     // HTTP/WS 写超时
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`  // 优雅停机最大等待时间
-	MaxMessageBytes int64         `yaml:"max_message_bytes"` // 单条 WebSocket 帧最大字节数，默认 64KB
-	AllowedOrigins  []string      `yaml:"allowed_origins"`   // WebSocket Origin 白名单，为空表示放行所有来源（仅建议本地开发）
+	HTTPAddr           string        `yaml:"http_addr"`           // HTTP 监听地址，如 ":8080"
+	WSPath             string        `yaml:"ws_path"`             // WebSocket 接入路径，如 "/ws"
+	NodeID             string        `yaml:"node_id"`             // 接入节点唯一标识，用于在线路由
+	RegionID           string        `yaml:"region_id"`           // 机房/区域标识，写入 online 路由
+	GRPCAddr           string        `yaml:"grpc_addr"`           // 对内 gRPC 监听地址；为空则关闭跨节点 RoutePush/Kick
+	GRPCAdvertiseAddr  string        `yaml:"grpc_advertise_addr"` // 注册到服务发现的地址；为空则由 grpc_addr 推导
+	DiscoveryTTL       time.Duration `yaml:"discovery_ttl"`       // Conn 节点服务发现租约 TTL，默认 15s
+	DiscoveryHeartbeat time.Duration `yaml:"discovery_heartbeat"` // 服务发现心跳间隔，默认 5s
+	GRPCDialTimeout    time.Duration `yaml:"grpc_dial_timeout"`   // 跨节点 gRPC 调用超时，默认 2s
+	ReadTimeout        time.Duration `yaml:"read_timeout"`        // HTTP 读超时
+	WriteTimeout       time.Duration `yaml:"write_timeout"`       // HTTP/WS 写超时
+	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout"`    // 优雅停机最大等待时间
+	MaxMessageBytes    int64         `yaml:"max_message_bytes"`   // 单条 WebSocket 帧最大字节数，默认 64KB
+	AllowedOrigins     []string      `yaml:"allowed_origins"`     // WebSocket Origin 白名单，为空表示放行所有来源（仅建议本地开发）
 }
 
 // HeartbeatConfig 定义客户端心跳间隔与服务端判超时阈值。
@@ -239,13 +248,17 @@ func Load(path string) (*Config, error) {
 func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
-			HTTPAddr:        ":8080",
-			WSPath:          "/ws",
-			NodeID:          "im-1",
-			ReadTimeout:     10 * time.Second,
-			WriteTimeout:    10 * time.Second,
-			ShutdownTimeout: 10 * time.Second,
-			MaxMessageBytes: defaultMaxMessageBytes,
+			HTTPAddr:           ":8080",
+			WSPath:             "/ws",
+			NodeID:             "im-1",
+			RegionID:           "r1",
+			DiscoveryTTL:       defaultDiscoveryTTL,
+			DiscoveryHeartbeat: defaultDiscoveryHeartbeat,
+			GRPCDialTimeout:    defaultGRPCDialTimeout,
+			ReadTimeout:        10 * time.Second,
+			WriteTimeout:       10 * time.Second,
+			ShutdownTimeout:    10 * time.Second,
+			MaxMessageBytes:    defaultMaxMessageBytes,
 		},
 		Heartbeat: HeartbeatConfig{
 			ClientInterval: 30 * time.Second,
@@ -344,6 +357,12 @@ func (c *Config) applyEnv() error {
 	if v := os.Getenv("IM_NODE_ID"); v != "" {
 		c.Server.NodeID = v
 	}
+	if v := os.Getenv("IM_REGION_ID"); v != "" {
+		c.Server.RegionID = v
+	}
+	if v := os.Getenv("IM_GRPC_ADDR"); v != "" {
+		c.Server.GRPCAddr = v
+	}
 	if v := os.Getenv("IM_MYSQL_DSN"); v != "" {
 		c.MySQL.DSN = v
 	}
@@ -428,6 +447,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.NodeID == "" {
 		return fmt.Errorf("server.node_id is required")
+	}
+	if c.Server.RegionID == "" {
+		c.Server.RegionID = "r1"
+	}
+	if c.Server.DiscoveryTTL <= 0 {
+		c.Server.DiscoveryTTL = defaultDiscoveryTTL
+	}
+	if c.Server.DiscoveryHeartbeat <= 0 {
+		c.Server.DiscoveryHeartbeat = defaultDiscoveryHeartbeat
+	}
+	if c.Server.GRPCDialTimeout <= 0 {
+		c.Server.GRPCDialTimeout = defaultGRPCDialTimeout
 	}
 	if c.Server.MaxMessageBytes <= 0 {
 		c.Server.MaxMessageBytes = defaultMaxMessageBytes

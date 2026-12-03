@@ -2916,7 +2916,7 @@ docs/architecture/
 [ ] S6 Work 群
 [ ] S7 Admin REST + 回调基础
 [ ] S8 关系链
-[ ] S9 服务拆分 / Presence / 推送与回调 Worker
+[x] S9 服务拆分 / Presence / 推送与回调 Worker
 [ ] S10 多群类型
 [ ] S11 审核
 [ ] S12 音视频信令

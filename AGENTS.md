@@ -7,10 +7,12 @@
 ## 1. 项目概览与架构边界
 
 - **语言与依赖**：Go（最低兼容 Go 1.22+，当前以 `go.mod` 为准）、MySQL 8.0、Redis 7。
-- **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S8 与 S10（工程骨架、登录/踢下线、单聊全媒体、漫游/撤回/已读、会话未读、Work/Public/Meeting/AVChatRoom 群、Admin REST/回调、资料与关系链）。S0–S7 采用 `cmd/im` 单进程多 package 装配，后续按切片平滑拆分微服务。
+- **演进模式**：按 [docs/architecture/12-implementation-slices.md](docs/architecture/12-implementation-slices.md) 垂直切片逐刀推进。当前已完成 S0–S10（含 S9 Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）。S0–S7 采用 `cmd/im` 单进程多 package 装配；S9 起可按 `cmd/conn`、`cmd/worker` 拆分进程。
 - **核心目录与依赖方向**：
-  - `cmd/im/`：单体装配入口（Composition Root），仅负责初始化依赖、装配业务域与优雅停机，**不包含核心业务逻辑**。
-  - `cmd/migrate/`：基于 `pressly/goose` 的独立数据库迁移 CLI。
+ - `cmd/im/`：单体装配入口（Composition Root，委托 `internal/app`），仅负责初始化依赖、装配业务域与优雅停机，**不包含核心业务逻辑**。
+ - `cmd/conn/`：接入层进程（WebSocket + 对内 gRPC `RoutePush`/`Kick`，须配置 `server.grpc_addr`）。
+ - `cmd/worker/`：MQ 消费者（`im.msg.push` / `im.callback`，经服务发现跨节点 RoutePush）。
+ - `cmd/migrate/`：基于 `pressly/goose` 的独立数据库迁移 CLI。
   - `internal/config/`：配置默认值、YAML 加载、环境变量覆盖（`IM_*`）与启动校验。
   - `internal/pkg/`：跨领域无状态基础能力（`errcode`、`log`、`metrics`、`migrate` 等）。
   - `internal/<domain>/`：业务领域包（如 `gateway`、`auth`、`c2c` 等）；典型文件组织为 `service.go`、`store.go`、`*_test.go`。
@@ -32,6 +34,7 @@ docker compose -f deploy/compose/docker-compose.yml up -d mysql redis
 
 # 编译二进制
 go build -o bin/im ./cmd/im
+go build -o bin/conn ./cmd/conn
 go build -o bin/worker ./cmd/worker
 go build -o bin/migrate ./cmd/migrate
 go build -o bin/usersig ./scripts/usersig

@@ -25,10 +25,13 @@ return 0
 
 // OnlineRoute 描述某一条在线连接在集群中的接入路由信息。
 type OnlineRoute struct {
+	RegionID string `json:"region_id,omitempty"`
 	NodeID   string `json:"node_id"`
 	ConnID   string `json:"conn_id"`
 	DeviceID string `json:"device_id"`
 	Platform string `json:"platform"`
+	LastHB   int64  `json:"last_hb"`   // 最近心跳 Unix 秒（UTC）
+	ExpireAt int64  `json:"expire_at"` // 条目过期 Unix 秒（UTC），读取时需校验
 }
 
 // RouteStore 基于 Redis 管理用户多端在线路由与设备登录会话。
@@ -45,6 +48,13 @@ func NewRouteStore(rdb *redis.Client) *RouteStore {
 // 使用 conn_id 作为 Hash 字段名，天然支持同一用户多端并存且互不覆盖。
 func (s *RouteStore) SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error {
 	key := fmt.Sprintf(onlineKeyFmt, sdkAppID, userID)
+	now := time.Now().UTC().Unix()
+	if route.LastHB == 0 {
+		route.LastHB = now
+	}
+	if route.ExpireAt == 0 && ttl > 0 {
+		route.ExpireAt = now + int64(ttl.Seconds())
+	}
 	payload, err := json.Marshal(route)
 	if err != nil {
 		return fmt.Errorf("marshal online route: %w", err)
@@ -58,22 +68,53 @@ func (s *RouteStore) SetOnline(ctx context.Context, sdkAppID, userID string, rou
 	return nil
 }
 
-// RefreshOnline 同时续期用户在线路由键与对应设备登录会话键的 TTL。
-func (s *RouteStore) RefreshOnline(ctx context.Context, sdkAppID, userID, deviceID string, ttl time.Duration) error {
+// RefreshOnline 续期在线路由整键 TTL、指定 conn 条目的 last_hb/expire_at，以及设备会话键。
+func (s *RouteStore) RefreshOnline(ctx context.Context, sdkAppID, userID, deviceID, connID string, ttl time.Duration) error {
 	onlineKey := fmt.Sprintf(onlineKeyFmt, sdkAppID, userID)
 	sessKey := fmt.Sprintf(sessKeyFmt, sdkAppID, userID, deviceID)
+	now := time.Now().UTC().Unix()
+	expireAt := now + int64(ttl.Seconds())
+
 	pipe := s.rdb.Pipeline()
 	pipe.Expire(ctx, onlineKey, ttl)
 	if deviceID != "" {
 		pipe.Expire(ctx, sessKey, ttl)
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	var get *redis.StringCmd
+	if connID != "" {
+		get = pipe.HGet(ctx, onlineKey, connID)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("refresh online route: %w", err)
+	}
+	if get == nil {
+		return nil
+	}
+	raw, err := get.Result()
+	if errors.Is(err, redis.Nil) || raw == "" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("refresh online hget: %w", err)
+	}
+	var route OnlineRoute
+	if err := json.Unmarshal([]byte(raw), &route); err != nil {
+		return nil
+	}
+	route.LastHB = now
+	route.ExpireAt = expireAt
+	payload, err := json.Marshal(route)
+	if err != nil {
+		return fmt.Errorf("marshal refreshed route: %w", err)
+	}
+	if err := s.rdb.HSet(ctx, onlineKey, connID, payload).Err(); err != nil {
+		return fmt.Errorf("refresh online hset: %w", err)
 	}
 	return nil
 }
 
 // GetOnline 查询指定用户在集群中的所有在线连接路由；离线时返回空切片与 nil 错误。
+// 自动过滤已过期条目并异步 HDEL 僵尸 field。
 func (s *RouteStore) GetOnline(ctx context.Context, sdkAppID, userID string) ([]OnlineRoute, error) {
 	key := fmt.Sprintf(onlineKeyFmt, sdkAppID, userID)
 	m, err := s.rdb.HGetAll(ctx, key).Result()
@@ -83,13 +124,30 @@ func (s *RouteStore) GetOnline(ctx context.Context, sdkAppID, userID string) ([]
 	if len(m) == 0 {
 		return nil, nil
 	}
+	now := time.Now().UTC().Unix()
 	routes := make([]OnlineRoute, 0, len(m))
-	for _, raw := range m {
+	var stale []string
+	for field, raw := range m {
 		var r OnlineRoute
 		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			stale = append(stale, field)
+			continue
+		}
+		if r.ConnID == "" {
+			r.ConnID = field
+		}
+		if r.ExpireAt > 0 && r.ExpireAt < now {
+			stale = append(stale, field)
 			continue
 		}
 		routes = append(routes, r)
+	}
+	if len(stale) > 0 {
+		go func() {
+			cctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = s.rdb.HDel(cctx, key, stale...).Err()
+		}()
 	}
 	return routes, nil
 }
