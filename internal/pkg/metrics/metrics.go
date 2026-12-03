@@ -51,6 +51,10 @@ type Counters struct {
 	GroupRoamFail        atomic.Int64 // 群漫游失败累计次数
 	GroupRevokeOK        atomic.Int64 // 群撤回成功累计次数
 	GroupRevokeFail      atomic.Int64 // 群撤回失败累计次数
+	PresenceOK           atomic.Int64 // Presence 设置/查询成功累计次数
+	PresenceFail         atomic.Int64 // Presence 设置/查询失败累计次数
+	PushTokenOK          atomic.Int64 // 推送设备 Token 注册/解绑成功累计次数
+	PushTokenFail        atomic.Int64 // 推送设备 Token 注册/解绑失败累计次数
 	Kick                 atomic.Int64 // 触发踢下线累计次数
 }
 
@@ -103,6 +107,10 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"group_roam_fail":        c.GroupRoamFail.Load(),
 		"group_revoke_ok":        c.GroupRevokeOK.Load(),
 		"group_revoke_fail":      c.GroupRevokeFail.Load(),
+		"presence_ok":            c.PresenceOK.Load(),
+		"presence_fail":          c.PresenceFail.Load(),
+		"push_token_ok":          c.PushTokenOK.Load(),
+		"push_token_fail":        c.PushTokenFail.Load(),
 		"kick":                   c.Kick.Load(),
 	}
 }

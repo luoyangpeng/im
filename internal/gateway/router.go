@@ -94,6 +94,15 @@ func (s *RouteStore) GetOnline(ctx context.Context, sdkAppID, userID string) ([]
 	return routes, nil
 }
 
+// IsOnline 判断指定用户是否至少有一条有效在线路由。
+func (s *RouteStore) IsOnline(ctx context.Context, sdkAppID, userID string) (bool, error) {
+	routes, err := s.GetOnline(ctx, sdkAppID, userID)
+	if err != nil {
+		return false, err
+	}
+	return len(routes) > 0, nil
+}
+
 // ClearOnlineIfConn 原子删除在线路由 Hash 中指定 conn_id 对应的字段，不影响同用户其他端在线路由。
 func (s *RouteStore) ClearOnlineIfConn(ctx context.Context, sdkAppID, userID, connID string) error {
 	key := fmt.Sprintf(onlineKeyFmt, sdkAppID, userID)

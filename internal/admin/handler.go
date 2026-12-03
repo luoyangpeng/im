@@ -59,6 +59,12 @@ type BridgeRouteAdmin interface {
 	IsSelfHosted(ctx context.Context, sdkAppID, userID string) (bool, error)
 }
 
+// PushDeviceAdmin 定义 Admin 查询/解绑推送设备 Token 的最小接口（由 push 领域实现并注入）。
+type PushDeviceAdmin interface {
+	ListDevicesByAdmin(ctx context.Context, sdkAppID, userID string) (any, int)
+	DeleteDeviceByAdmin(ctx context.Context, sdkAppID, userID, deviceID string) (any, int)
+}
+
 // Handler 提供 /v1/admin/* 的统一 HTTP 路由与 AdminSig 鉴权。
 type Handler struct {
 	cfg      *config.Config
@@ -69,6 +75,7 @@ type Handler struct {
 	cbCfg    CallbackConfigurator
 	profiles ProfileAdmin
 	bridge   BridgeRouteAdmin
+	push     PushDeviceAdmin
 	log      *slog.Logger
 	metrics  *metrics.Counters
 }
@@ -104,6 +111,11 @@ func (h *Handler) SetProfileAdmin(p ProfileAdmin) {
 // SetBridgeRouteAdmin 注入双轨桥接路由管理处理器。
 func (h *Handler) SetBridgeRouteAdmin(b BridgeRouteAdmin) {
 	h.bridge = b
+}
+
+// SetPushDeviceAdmin 注入推送设备管理处理器（S9b）。
+func (h *Handler) SetPushDeviceAdmin(p PushDeviceAdmin) {
+	h.push = p
 }
 
 // ServeHTTP 统一执行 AdminSig 鉴权、Nonce 防重放后分发至各管理端点。
@@ -151,6 +163,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/bridge/routes/"):
 		userID := strings.TrimPrefix(relPath, "/bridge/routes/")
 		h.handleGetBridgeRoute(w, r, sdkAppID, userID)
+	case r.Method == http.MethodGet && relPath == "/push/devices":
+		h.handleListPushDevices(w, r, sdkAppID)
+	case r.Method == http.MethodDelete && strings.HasPrefix(relPath, "/push/devices/"):
+		deviceID := strings.TrimPrefix(relPath, "/push/devices/")
+		h.handleDeletePushDevice(w, r, sdkAppID, deviceID)
 	default:
 		h.writeResp(w, http.StatusNotFound, errcode.AuthUnknownCommand, "unknown admin endpoint", nil)
 	}
@@ -574,6 +591,49 @@ func (h *Handler) handleGetBridgeRoute(w http.ResponseWriter, r *http.Request, s
 		"user_id":  userID,
 		"provider": provider,
 	})
+}
+
+func (h *Handler) handleListPushDevices(w http.ResponseWriter, r *http.Request, sdkAppID string) {
+	if h.push == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "push admin not configured", nil)
+		return
+	}
+	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	resp, code := h.push.ListDevicesByAdmin(r.Context(), sdkAppID, userID)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.Internal {
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleDeletePushDevice(w http.ResponseWriter, r *http.Request, sdkAppID, deviceID string) {
+	if h.push == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "push admin not configured", nil)
+		return
+	}
+	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	resp, code := h.push.DeleteDeviceByAdmin(r.Context(), sdkAppID, userID, deviceID)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		switch code {
+		case errcode.PushDeviceNotFound:
+			status = http.StatusNotFound
+		case errcode.Internal:
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
 }
 
 func (h *Handler) writeResp(w http.ResponseWriter, status, code int, msg string, data any) {

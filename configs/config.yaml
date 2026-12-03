@@ -122,6 +122,10 @@ bridge:
   callback_token: ""
   msg_map_ttl: 168h
 
+presence:
+  # 自定义状态 Redis TTL（每次 presence.set 刷新；清空时删除键）
+  ttl: 720h
+
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）
   level: "info"

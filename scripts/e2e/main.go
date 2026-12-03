@@ -716,6 +716,130 @@ func main() {
 	}
 	fmt.Println("[ok] S8: profile / friend / blacklist intercept")
 
+	// S9a: Presence 自定义状态与隐身脱敏
+	busyReqID := uuid.NewString()
+	send(a2, frame{Cmd: "presence.set", ReqID: busyReqID, Body: json.RawMessage(`{"custom_status":"busy","custom_text":"开会"}`)})
+	busyAck := readUntil(a2, func(f frame) bool { return f.Cmd == "presence.set" && f.ReqID == busyReqID })
+	if busyAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("presence.set busy failed: %d", busyAck.codeVal()))
+	}
+	queryBusyID := uuid.NewString()
+	send(b, frame{Cmd: "presence.query", ReqID: queryBusyID, Body: json.RawMessage(`{"user_ids":["u_a"]}`)})
+	queryBusyAck := readUntil(b, func(f frame) bool { return f.Cmd == "presence.query" && f.ReqID == queryBusyID })
+	if queryBusyAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("presence.query busy failed: %d", queryBusyAck.codeVal()))
+	}
+	var busyQuery struct {
+		Presences []struct {
+			UserID       string `json:"user_id"`
+			Online       bool   `json:"online"`
+			CustomStatus string `json:"custom_status"`
+			CustomText   string `json:"custom_text"`
+		} `json:"presences"`
+	}
+	must(json.Unmarshal(queryBusyAck.Body, &busyQuery))
+	if len(busyQuery.Presences) != 1 || !busyQuery.Presences[0].Online || busyQuery.Presences[0].CustomStatus != "busy" || busyQuery.Presences[0].CustomText != "开会" {
+		panic(fmt.Sprintf("unexpected busy presence: %+v", busyQuery.Presences))
+	}
+
+	invReqID := uuid.NewString()
+	send(a2, frame{Cmd: "presence.set", ReqID: invReqID, Body: json.RawMessage(`{"custom_status":"invisible"}`)})
+	invAck := readUntil(a2, func(f frame) bool { return f.Cmd == "presence.set" && f.ReqID == invReqID })
+	if invAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("presence.set invisible failed: %d", invAck.codeVal()))
+	}
+	queryInvID := uuid.NewString()
+	send(b, frame{Cmd: "presence.query", ReqID: queryInvID, Body: json.RawMessage(`{"user_ids":["u_a"]}`)})
+	queryInvAck := readUntil(b, func(f frame) bool { return f.Cmd == "presence.query" && f.ReqID == queryInvID })
+	if queryInvAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("presence.query invisible peer failed: %d", queryInvAck.codeVal()))
+	}
+	var invPeerQuery struct {
+		Presences []struct {
+			Online       bool   `json:"online"`
+			CustomStatus string `json:"custom_status"`
+		} `json:"presences"`
+	}
+	must(json.Unmarshal(queryInvAck.Body, &invPeerQuery))
+	if len(invPeerQuery.Presences) != 1 || invPeerQuery.Presences[0].Online || invPeerQuery.Presences[0].CustomStatus != "" {
+		panic(fmt.Sprintf("invisible should appear offline to peer: %+v", invPeerQuery.Presences))
+	}
+
+	querySelfID := uuid.NewString()
+	send(a2, frame{Cmd: "presence.query", ReqID: querySelfID, Body: json.RawMessage(`{"user_ids":["u_a"]}`)})
+	querySelfAck := readUntil(a2, func(f frame) bool { return f.Cmd == "presence.query" && f.ReqID == querySelfID })
+	if querySelfAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("presence.query self failed: %d", querySelfAck.codeVal()))
+	}
+	var invSelfQuery struct {
+		Presences []struct {
+			Online       bool   `json:"online"`
+			CustomStatus string `json:"custom_status"`
+		} `json:"presences"`
+	}
+	must(json.Unmarshal(querySelfAck.Body, &invSelfQuery))
+	if len(invSelfQuery.Presences) != 1 || !invSelfQuery.Presences[0].Online || invSelfQuery.Presences[0].CustomStatus != "invisible" {
+		panic(fmt.Sprintf("self should see real invisible state: %+v", invSelfQuery.Presences))
+	}
+
+	clearReqID := uuid.NewString()
+	send(a2, frame{Cmd: "presence.set", ReqID: clearReqID, Body: json.RawMessage(`{"custom_status":""}`)})
+	clearAck := readUntil(a2, func(f frame) bool { return f.Cmd == "presence.set" && f.ReqID == clearReqID })
+	if clearAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("presence.set clear failed: %d", clearAck.codeVal()))
+	}
+	fmt.Println("[ok] S9a: presence.set / query / invisible privacy")
+
+	// S9b: 推送设备 Token 注册 / 防串推 / Admin 查询解绑
+	regTokenID := uuid.NewString()
+	send(a2, frame{Cmd: "push.token.register", ReqID: regTokenID, Body: json.RawMessage(`{
+		"device_id":"d_e2e_a","platform":"android","vendor":"mock","token":"tok_e2e_shared"
+	}`)})
+	regTokenAck := readUntil(a2, func(f frame) bool { return f.Cmd == "push.token.register" && f.ReqID == regTokenID })
+	if regTokenAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("push.token.register failed: %d", regTokenAck.codeVal()))
+	}
+	st, out = adminRequest(http.MethodGet, "/v1/admin/push/devices?user_id=u_a", nil)
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("admin list push devices failed: status=%d body=%v", st, out))
+	}
+	dataMap, _ := out["data"].(map[string]any)
+	devs, _ := dataMap["devices"].([]any)
+	if len(devs) != 1 {
+		panic(fmt.Sprintf("expected 1 device for u_a, got %v", out["data"]))
+	}
+
+	// 同 token 换绑到 u_b，u_a 应被解绑（防串推）
+	rebindID := uuid.NewString()
+	send(b, frame{Cmd: "push.token.register", ReqID: rebindID, Body: json.RawMessage(`{
+		"device_id":"d_e2e_b","platform":"android","vendor":"mock","token":"tok_e2e_shared"
+	}`)})
+	rebindAck := readUntil(b, func(f frame) bool { return f.Cmd == "push.token.register" && f.ReqID == rebindID })
+	if rebindAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("push.token.register rebind failed: %d", rebindAck.codeVal()))
+	}
+	st, out = adminRequest(http.MethodGet, "/v1/admin/push/devices?user_id=u_a", nil)
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("admin list after rebind failed: status=%d body=%v", st, out))
+	}
+	dataMap, _ = out["data"].(map[string]any)
+	devs, _ = dataMap["devices"].([]any)
+	if len(devs) != 0 {
+		panic(fmt.Sprintf("u_a should have 0 devices after token rebind, got %v", out["data"]))
+	}
+
+	st, out = adminRequest(http.MethodDelete, "/v1/admin/push/devices/d_e2e_b?user_id=u_b", nil)
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("admin delete push device failed: status=%d body=%v", st, out))
+	}
+	unregID := uuid.NewString()
+	send(b, frame{Cmd: "push.token.unregister", ReqID: unregID, Body: json.RawMessage(`{"device_id":"d_e2e_b"}`)})
+	unregAck := readUntil(b, func(f frame) bool { return f.Cmd == "push.token.unregister" && f.ReqID == unregID })
+	if unregAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("push.token.unregister idempotent failed: %d", unregAck.codeVal()))
+	}
+	fmt.Println("[ok] S9b: push.token register / rebind / admin unbind")
+
 	// S6: Work 群三人互通 + 非成员发送失败
 	cUser := dial()
 	defer cUser.Close()

@@ -277,6 +277,8 @@ MySQL 表 `conversations`（S4）：
 
 ### 3.9 devices（推送 Token）
 
+物理表：`im_devices`。
+
 ```json
 {
   "sdk_app_id": "10001",
@@ -285,11 +287,16 @@ MySQL 表 `conversations`（S4）：
   "platform": "ios",
   "vendor": "apns",
   "token": "...",
+  "created_at": "ISODate",
   "updated_at": "ISODate"
 }
 ```
 
-索引：`unique(sdk_app_id, user_id, device_id)`；`unique(sdk_app_id, vendor, token)`（同一物理设备切换账号登录时，upsert 自动覆盖绑定到新账号，防止向旧账号串推隐私消息）。
+索引：
+
+- `uniq_app_user_device(sdk_app_id, user_id, device_id)`
+- `uniq_app_vendor_token(sdk_app_id, vendor, token)`（同一物理 Token 切换账号登录时，注册路径先解绑旧绑定再 upsert 到新账号，防止向旧账号串推）
+- `idx_app_user_updated(sdk_app_id, user_id, updated_at)`（Admin 按用户列举设备）
 
 ### 3.10 moderation_hits
 
@@ -462,7 +469,7 @@ MySQL 表 `conversations`（S4）：
 | 键模式 | 类型 | 用途 | TTL |
 | --- | --- | --- | --- |
 | `online:{app}:{user}` | Hash | 在线连接路由（`field=conn_id`，`val={region_id,node_id,conn_id,device_id,platform,last_hb,expire_at}`） | 整键兜底 TTL + 条目 `expire_at` 校验 |
-| `presence:{app}:{user}` | Hash | 用户自定义状态与隐身标记（按需写入，不随心跳双写） | 长期或按业务配置 |
+| `presence:{app}:{user}` | Hash | 用户自定义状态与隐身标记（字段：`custom_status`/`custom_text`/`updated_at`；仅 `presence.set` 写入，不随心跳双写） | 可配（默认 30d，每次 set 刷新；清空时删除整键） |
 | `sess:{app}:{user}:{device}` | String | 设备级登录会话（`val=conn_id`） | 心跳刷新（`2 * ServerTimeout`） |
 | `auth:invalid_before:{app}:{user}` | String(Int) | 账号失效/封禁吊销时间线（Unix 秒） | ≥ 最大 UserSig TTL |
 | `admin:nonce:{app}:{nonce}` | String | Admin REST 请求防重放 | 300s |

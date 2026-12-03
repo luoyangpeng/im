@@ -29,7 +29,9 @@ import (
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
 	"im/internal/pkg/migrate"
+	"im/internal/presence"
 	"im/internal/profile"
+	"im/internal/push"
 	"im/internal/tencentim"
 )
 
@@ -117,6 +119,12 @@ func main() {
 	profileSvc.SetEventNotifier(cbDispatcher)
 	c2cSvc.SetRelationChecker(profileSvc)
 
+	presenceStore := presence.NewStore(rdb)
+	presenceSvc := presence.New(cfg, presenceStore, routes, logger, counters)
+
+	pushStore := push.NewStore(db)
+	pushSvc := push.New(pushStore, logger, counters)
+
 	groupStore := group.NewStore(db, rdb)
 	groupSvc := group.New(cfg, groupStore, gw, logger, counters)
 	groupSvc.SetConversationHook(convSvc)
@@ -124,6 +132,7 @@ func main() {
 	adminStore := admin.NewStore(db, rdb)
 	adminHandler := admin.NewHandler(cfg, adminStore, authSvc, gw, c2cSvc, cbDispatcher, logger, counters)
 	adminHandler.SetProfileAdmin(profileSvc)
+	adminHandler.SetPushDeviceAdmin(pushSvc)
 
 	var txSender bridge.TencentSender
 	if cfg.Bridge.TencentSDKAppID != "" && cfg.Bridge.TencentSecretKey != "" {
@@ -146,6 +155,8 @@ func main() {
 	gw.SetConversation(convSvc)
 	gw.SetMedia(mediaSvc)
 	gw.SetProfile(profileSvc)
+	gw.SetPresence(presenceSvc)
+	gw.SetPush(pushSvc)
 	gw.SetGroup(groupSvc)
 
 	mux := http.NewServeMux()

@@ -41,6 +41,7 @@ const (
 	defaultGroupMaxMemberMeeting          = 2000
 	defaultGroupMaxMemberAVChatRoom       = 100000
 	defaultGroupJoinRequestTTL            = 7 * 24 * time.Hour
+	defaultPresenceTTL                    = 30 * 24 * time.Hour
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -57,6 +58,7 @@ type Config struct {
 	Admin        AdminConfig        `yaml:"admin"`
 	Callback     CallbackConfig     `yaml:"callback"`
 	Bridge       BridgeConfig       `yaml:"bridge"`
+	Presence     PresenceConfig     `yaml:"presence"`
 	Log          LogConfig          `yaml:"log"`
 }
 
@@ -176,6 +178,11 @@ type BridgeConfig struct {
 	MsgMapTTL         time.Duration `yaml:"msg_map_ttl"`          // 撤回映射 Redis TTL，默认 7d
 }
 
+// PresenceConfig 定义用户自定义在线状态参数。
+type PresenceConfig struct {
+	TTL time.Duration `yaml:"ttl"` // Redis presence:* TTL，默认 30d，每次 set 刷新
+}
+
 // LogConfig 定义日志输出配置。
 type LogConfig struct {
 	Level string `yaml:"level"` // debug | info | warn | error
@@ -275,6 +282,9 @@ func Default() *Config {
 			TencentAdminUser:  "administrator",
 			TencentAPIBaseURL: "https://console.tim.qq.com",
 			MsgMapTTL:         defaultBridgeMsgMapTTL,
+		},
+		Presence: PresenceConfig{
+			TTL: defaultPresenceTTL,
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -507,6 +517,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Bridge.MsgMapTTL <= 0 {
 		c.Bridge.MsgMapTTL = defaultBridgeMsgMapTTL
+	}
+	if c.Presence.TTL <= 0 {
+		c.Presence.TTL = defaultPresenceTTL
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second

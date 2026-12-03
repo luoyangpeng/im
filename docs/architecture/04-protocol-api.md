@@ -47,6 +47,7 @@
 | 2100–2199 | 群聊 |
 | 2200–2299 | 关系链 |
 | 2300–2399 | 会话未读 |
+| 2400–2499 | Presence / 在线状态 |
 | 3000–3099 | 推送 / 设备 |
 | 4000–4099 | 音视频信令 |
 | 5000–5099 | 审核拒绝 / 处置中 |
@@ -70,6 +71,102 @@
 | `presence.query` | 批量查状态 |
 | `push.token.register` | 客户端上报离线推送设备 Token（`device_id`、`platform`、`vendor`、`token`） |
 | `push.token.unregister` | 客户端登出或关闭通知时解绑设备 Token |
+
+#### `push.token.register` 请求 / 响应
+
+```json
+// req body
+{
+  "device_id": "d_iphone_1",
+  "platform": "ios|android|web|windows|macos|harmony",
+  "vendor": "apns|fcm|huawei|xiaomi|oppo|vivo|honor|getui|jpush|mock",
+  "token": "device-push-token"
+}
+
+// resp body
+{
+  "device_id": "d_iphone_1",
+  "platform": "ios",
+  "vendor": "apns",
+  "updated_at": "2026-05-01T12:00:00.000000Z"
+}
+```
+
+- 所有字段必填；`device_id` / `token` 禁止包含 `:`；`token` 最长 512 字符
+- 按 `(sdk_app_id, user_id, device_id)` upsert；同一 `(sdk_app_id, vendor, token)` 先解绑旧绑定再写入，防止账号切换串推
+
+#### `push.token.unregister` 请求 / 响应
+
+```json
+// req body
+{ "device_id": "d_iphone_1" }
+
+// resp body
+{ "device_id": "d_iphone_1", "removed": true }
+```
+
+- 仅解绑当前登录用户下的指定 `device_id`；记录不存在时仍返回成功（`removed=false`，幂等）
+
+推送设备错误码（3000–3099，与媒体共用该段；媒体占用 `3001–3003`，推送占用 `3011+`）：
+
+| 码 | 含义 |
+| --- | --- |
+| `3011` | 推送设备参数非法 |
+| `3012` | 推送设备不存在（Admin 解绑目标不存在时） |
+
+#### `presence.set` 请求 / 响应
+
+```json
+// req body
+{
+  "custom_status": "busy|invisible|custom|\"\"",
+  "custom_text": "开会中"
+}
+
+// resp body
+{
+  "custom_status": "busy",
+  "custom_text": "开会中",
+  "updated_at": "2026-05-01T12:00:00.000000Z"
+}
+```
+
+- `custom_status` 允许：`busy` / `invisible` / `custom` / 空字符串（清空自定义状态并删除 `presence:*`）
+- `custom_text` 最长 64 字符；`invisible` 时忽略正文；清空状态时正文一并清除
+- 仅写入 Redis `presence:{sdk_app_id}:{user_id}`，**不**随心跳双写 `online:*`
+
+#### `presence.query` 请求 / 响应
+
+```json
+// req body
+{
+  "user_ids": ["u_a", "u_b"]
+}
+
+// resp body
+{
+  "presences": [
+    {
+      "user_id": "u_a",
+      "online": true,
+      "custom_status": "busy",
+      "custom_text": "开会中",
+      "updated_at": "2026-05-01T12:00:00.000000Z"
+    }
+  ]
+}
+```
+
+- `user_ids` 必填，1–100，禁止包含 `:`
+- `online` 由 `online:*` 是否存在有效路由决定；自定义字段来自 `presence:*`
+- 隐身：目标 `custom_status=invisible` 且查询者不是本人时，对外返回 `online=false` 且 `custom_status` / `custom_text` / `updated_at` 为空
+- 查询自己时返回真实在线态与自定义状态
+
+错误码（2400–2499）：
+
+| 码 | 含义 |
+| --- | --- |
+| `2401` | Presence 请求参数非法 |
 
 ### 2.2 单聊
 
@@ -513,8 +610,8 @@ X-Admin-Sig: {hex_hmac_sha256}
 
 | Method | Path | 说明 |
 | --- | --- | --- |
-| GET | `/push/devices` | 查询设备 Token（Query：`user_id`） |
-| DELETE | `/push/devices/{device_id}` | 解绑指定设备 Token |
+| GET | `/push/devices` | 查询设备 Token（Query：`user_id`；响应含 `devices` 列表，`token` 脱敏仅回末 4 位） |
+| DELETE | `/push/devices/{device_id}` | 解绑指定设备 Token（Query：`user_id` 必填；不存在返回 `3012`） |
 | POST | `/moderation/strategies` | 配置审核策略 |
 | POST | `/moderation/words` | 维护敏感词库 |
 | GET | `/moderation/hits` | 审核命中记录 |

@@ -86,6 +86,18 @@ type GroupHandler interface {
 	Read(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
 }
 
+// PresenceHandler 定义网关对 Presence 领域的最小依赖接口。
+type PresenceHandler interface {
+	SetPresence(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	QueryPresence(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
+// PushHandler 定义网关对推送设备 Token 领域的最小依赖接口。
+type PushHandler interface {
+	RegisterToken(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	UnregisterToken(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+}
+
 // Router 定义网关对分布式在线路由与会话存储的最小依赖接口。
 type Router interface {
 	SetOnline(ctx context.Context, sdkAppID, userID string, route OnlineRoute, ttl time.Duration) error
@@ -104,6 +116,8 @@ type Server struct {
 	media    MediaHandler
 	profile  ProfileHandler
 	group    GroupHandler
+	presence PresenceHandler
+	push     PushHandler
 	hub      *Hub
 	routes   Router
 	log      *slog.Logger
@@ -168,6 +182,16 @@ func (s *Server) SetProfile(svc ProfileHandler) {
 // SetGroup 注入群聊业务处理器（由 cmd/im 在启动装配阶段调用）。
 func (s *Server) SetGroup(svc GroupHandler) {
 	s.group = svc
+}
+
+// SetPresence 注入 Presence 业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetPresence(svc PresenceHandler) {
+	s.presence = svc
+}
+
+// SetPush 注入推送设备 Token 业务处理器（由 cmd/im 在启动装配阶段调用）。
+func (s *Server) SetPush(svc PushHandler) {
+	s.push = svc
 }
 
 // Hub 返回本机连接表实例。
@@ -318,6 +342,22 @@ func (s *Server) dispatch(c *Conn, f *Frame) {
 		s.handleLogout(c, f)
 	case "auth.kick_ack":
 		s.replyCode(c, f, errcode.OK, "ok", nil)
+	case "presence.set":
+		s.handlePresenceCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.presence.SetPresence(ctx, sdkAppID, userID, body)
+		})
+	case "presence.query":
+		s.handlePresenceCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.presence.QueryPresence(ctx, sdkAppID, userID, body)
+		})
+	case "push.token.register":
+		s.handlePushCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.push.RegisterToken(ctx, sdkAppID, userID, body)
+		})
+	case "push.token.unregister":
+		s.handlePushCommand(c, f, func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int) {
+			return s.push.UnregisterToken(ctx, sdkAppID, userID, body)
+		})
 	case "c2c.send":
 		s.handleC2CSend(c, f)
 	case "c2c.roam":
@@ -759,6 +799,42 @@ func (s *Server) handleProfileCommand(c *Conn, f *Frame, call func(ctx context.C
 	}
 	if s.profile == nil {
 		s.replyCode(c, f, errcode.Internal, "profile not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handlePresenceCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.presence == nil {
+		s.replyCode(c, f, errcode.Internal, "presence not ready", nil)
+		return
+	}
+	s.refreshSessionRoutes(c, sess, false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, code := call(ctx, sess.SDKAppID, sess.UserID, f.Body)
+	s.replyCode(c, f, code, errcode.Message(code), body)
+}
+
+func (s *Server) handlePushCommand(c *Conn, f *Frame, call func(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)) {
+	sess := c.Session()
+	if !sess.LoggedIn {
+		s.replyCode(c, f, errcode.AuthUnauthorized, errcode.Message(errcode.AuthUnauthorized), nil)
+		return
+	}
+	if s.push == nil {
+		s.replyCode(c, f, errcode.Internal, "push not ready", nil)
 		return
 	}
 	s.refreshSessionRoutes(c, sess, false)

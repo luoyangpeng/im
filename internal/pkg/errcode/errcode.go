@@ -57,10 +57,15 @@ const (
 	ConvInvalidParam = 2301 // 会话请求参数缺失、格式错误或超限
 	ConvNotFound     = 2302 // 会话不存在或已软删且尚未复活
 
-	// 推送 / 媒体上传 3000–3099
+	// Presence / 在线状态 2400–2499
+	PresenceInvalidParam = 2401 // Presence 请求参数缺失、格式错误或超限
+
+	// 推送 / 媒体上传 3000–3099（媒体 3001–3003；推送设备 3011+）
 	MediaInvalidParam   = 3001 // 媒体上传参数非法、MIME 不支持或超大小上限
 	MediaUploadNotFound = 3002 // 媒体上传票据不存在、已过期或无权确认
 	MediaStorageFailed  = 3003 // 媒体存储签名或校验失败
+	PushInvalidParam    = 3011 // 推送设备 Token 参数非法
+	PushDeviceNotFound  = 3012 // 推送设备不存在
 
 	// 内部错误 9000–9099
 	Internal = 9000 // 服务端内部错误
@@ -149,12 +154,18 @@ func Message(code int) string {
 		return "invalid conversation param"
 	case ConvNotFound:
 		return "conversation not found"
+	case PresenceInvalidParam:
+		return "invalid presence param"
 	case MediaInvalidParam:
 		return "invalid media param"
 	case MediaUploadNotFound:
 		return "media upload ticket not found"
 	case MediaStorageFailed:
 		return "media storage failed"
+	case PushInvalidParam:
+		return "invalid push device param"
+	case PushDeviceNotFound:
+		return "push device not found"
 	case Internal:
 		return "internal error"
 	default:
