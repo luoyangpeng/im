@@ -209,9 +209,11 @@ client_msg_id 去重（Redis + MySQL 唯一索引）→ 业务校验（黑名单
 - 通话信令通知：与聊天模板分离，走高优先级 VoIP / PushKit / 厂商强提醒通道，并携带短 TTL（对齐呼叫 `timeout_sec`），避免超时后出现过期来电振铃。
 - 记录推送回执，供到达率统计；消息正文可靠性仍由上线后增量同步保证，不依赖厂商推送承载完整消息流。
 
-### 二期
+### 运营推送（S16）
 
-- 全员推送、标签推送、定时推送（独立 topic `im.push.campaign` 与消费池，与聊天推送队列物理隔离，避免头堵）
+- 全员推送、标签推送（独立 topic `im.push.campaign` 与消费组 `cg-campaign`，与聊天推送队列物理隔离，避免头堵）
+- Admin：用户标签 `PUT/GET /users/{id}/tags`；任务 `POST/GET /push/campaigns`
+- 下行 `push.campaign`（默认 `online_only`，不计未读/漫游）；定时推送留后续
 
 ---
 

@@ -32,6 +32,7 @@ import (
 	"im/internal/media"
 	"im/internal/moderation"
 	"im/internal/mq"
+	"im/internal/pkg/errcode"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
 	"im/internal/pkg/migrate"
@@ -156,7 +157,12 @@ func Run(cfg *config.Config, opt Options) error {
 	presenceSvc := presence.New(cfg, presenceStore, routes, logger, counters)
 
 	pushStore := push.NewStore(db)
-	pushSvc := push.New(pushStore, logger, counters)
+	pushSvc := push.New(cfg, pushStore, logger, counters)
+	if cluster != nil {
+		pushSvc.SetOnlinePusher(cluster)
+	} else {
+		pushSvc.SetOnlinePusher(gw)
+	}
 
 	groupStore := group.NewStore(db, rdb)
 	groupSvc := group.New(cfg, groupStore, onlinePusher, logger, counters)
@@ -197,6 +203,7 @@ func Run(cfg *config.Config, opt Options) error {
 		c2cSvc.SetMsgPushPublisher(&c2c.MQMsgPushPublisher{Broker: broker, Topic: cfg.MQ.TopicMsgPush})
 		modSvc.SetBroker(broker)
 		deskSvc.SetBroker(broker)
+		pushSvc.SetBroker(broker)
 		c2cSvc.AddAfterSendHook(deskSvc)
 	}
 
@@ -205,6 +212,7 @@ func Run(cfg *config.Config, opt Options) error {
 	adminHandler.SetProfileAdmin(profileSvc)
 	adminHandler.SetPushDeviceAdmin(pushSvc)
 	adminHandler.SetModerationAdmin(modSvc)
+	adminHandler.SetCampaignAdmin(pushSvc)
 	deskHandler := desk.NewHandler(cfg, deskSvc, adminStore, logger, counters)
 
 	var txSender bridge.TencentSender
@@ -266,6 +274,31 @@ func Run(cfg *config.Config, opt Options) error {
 		_ = json.NewEncoder(w).Encode(counters.Snapshot())
 	})
 	mux.HandleFunc(cfg.Server.WSPath, gw.HandleWS)
+	mux.HandleFunc("/v1/access/endpoints", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		eps := make([]map[string]any, 0, len(cfg.Access.Endpoints))
+		for _, e := range cfg.Access.Endpoints {
+			eps = append(eps, map[string]any{
+				"region_id": e.RegionID,
+				"ws_url":    e.WSURL,
+				"http_base": e.HTTPBase,
+				"priority":  e.Priority,
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": errcode.OK,
+			"msg":  "ok",
+			"data": map[string]any{
+				"endpoints": eps,
+				"node_id":   cfg.Server.NodeID,
+				"region_id": cfg.Server.RegionID,
+			},
+		})
+	})
 	mux.Handle("/v1/admin/", adminHandler)
 	mux.Handle("/v1/desk/", deskHandler)
 	if cfg.Bridge.Enabled {
@@ -323,12 +356,14 @@ func Run(cfg *config.Config, opt Options) error {
 		workerRunner = worker.New(cfg, broker, mqPusher, pushSvc, cbDispatcher, logger, counters)
 		workerRunner.SetAuditHandler(modSvc)
 		workerRunner.SetDeskBotHandler(deskSvc)
+		workerRunner.SetCampaignHandler(pushSvc)
 		workerRunner.Start(runCtx)
 		logger.Info("in-process worker started",
 			"msg_push", cfg.MQ.TopicMsgPush,
 			"callback", cfg.MQ.TopicCallback,
 			"msg_audit", cfg.MQ.TopicMsgAudit,
 			"desk_bot", cfg.MQ.TopicDeskBot,
+			"push_campaign", cfg.MQ.TopicPushCampaign,
 		)
 	}
 

@@ -246,8 +246,11 @@ docs/architecture/
 | 项 | 内容 |
 | --- | --- |
 | 目录 | `deploy/`、`internal/push` campaign |
-| 实现 | 多接入地址；数据热备切换演练；全员/标签推送独立 topic |
-| 验收 | 机房演练达标；运营推送不影响点对点延迟基线 |
+| 实现 | 多接入地址发现 `GET /v1/access/endpoints`；全员/标签推送（`im_user_tags` / `im_push_campaigns`）；独立 topic `im.push.campaign` + `cg-campaign`；热备切换演练 runbook |
+| 接口 | `PUT/GET /v1/admin/users/{id}/tags`、`POST/GET /v1/admin/push/campaigns`；下行 `push.campaign`；公开 `GET /v1/access/endpoints` |
+| 数据 | 迁移 `00013`；MQ `im.push.campaign` |
+| 验收 | 打标后标签推送达目标用户；全员任务分批完成；运营消费与 `im.msg.push` 隔离；客户端可拉取多区域接入地址 |
+| 子进度 | **S16 服务端 MVP 已完成**：标签/任务表 + Admin API + Worker 分批扇出 + 接入地址发现 + 演练 runbook；跨机房数据热备实操与厂商离线通道留后续 |
 
 ---
 
@@ -262,9 +265,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）。下一优先 S13 管理后台 UI 或 S16 多机房/运营推送。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现。下一优先 S13 管理后台 UI，或 S16 跨机房热备实操与离线厂商通道增强。**
 
-完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、智能客服 Bot+人工进线/排队/坐席代发、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、智能客服 Bot+人工进线/排队/坐席代发、全员/标签运营推送（独立 topic）、多区域接入地址发现、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -285,5 +288,5 @@ docs/architecture/
 [ ] S13 管理后台 UI
 [x] S14 Desk 人工（会话状态机 / 技能组排队 / 坐席 REST 回复走 C2C；Bot/工单后续）
 [x] S15 Desk Bot（欢迎语 / FAQ / 知识库关键词 / 转人工规则 / im.desk.bot；RAG/LLM 后续）
-[ ] S16 多机房 / 运营推送
+[x] S16 多机房 / 运营推送（标签与全员 Campaign + im.push.campaign + 接入地址发现；跨机房热备实操后续）
 ```

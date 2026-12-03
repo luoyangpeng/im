@@ -109,12 +109,15 @@
 
 > S9c：异步回调与离线推送走 Redis Streams（逻辑 topic `im.callback` / `im.msg.push`，失败入 `*.dlq`）；发前 `BeforeSendMsg` 仍为同步 HTTP。详见 [05-data-model.md](./05-data-model.md) §5.1。
 
-推送设备错误码（3000–3099，与媒体共用该段；媒体占用 `3001–3003`，推送占用 `3011+`）：
+推送设备 / 运营推送错误码（3000–3099，与媒体共用该段；媒体占用 `3001–3003`，推送占用 `3011+`）：
 
 | 码 | 含义 |
 | --- | --- |
 | `3011` | 推送设备参数非法 |
 | `3012` | 推送设备不存在（Admin 解绑目标不存在时） |
+| `3013` | 运营推送 / 用户标签参数非法 |
+| `3014` | 运营推送任务不存在 |
+| `3015` | 运营推送功能开关关闭 |
 
 #### `presence.set` 请求 / 响应
 
@@ -634,9 +637,59 @@ X-Admin-Sig: {hex_hmac_sha256}
 | --- | --- | --- |
 | GET | `/push/devices` | 查询设备 Token（Query：`user_id`；响应含 `devices` 列表，`token` 脱敏仅回末 4 位） |
 | DELETE | `/push/devices/{device_id}` | 解绑指定设备 Token（Query：`user_id` 必填；不存在返回 `3012`） |
+| PUT | `/users/{user_id}/tags` | 设置用户运营标签（body：`op=replace\|add\|remove`，`tags[]`；默认 `replace`） |
+| GET | `/users/{user_id}/tags` | 查询用户运营标签 |
+| POST | `/push/campaigns` | 创建运营推送任务（全员或标签；投递 `im.push.campaign`，与聊天推送隔离） |
+| GET | `/push/campaigns/{campaign_id}` | 查询运营推送任务进度与状态 |
 | POST | `/moderation/strategies` | 配置审核策略（body：`sync`/`async`/`actions`/`fail_mode`/`enabled`） |
 | POST | `/moderation/words` | 维护敏感词库（body：`op=upsert\|delete`，`words[{word,match_mode,label,action,enabled}]`） |
 | GET | `/moderation/hits` | 审核命中记录（Query：`from_id` 可选、`limit` 默认 50） |
+
+#### 运营推送（S16）
+
+`POST /push/campaigns` body 示例：
+
+```json
+{
+  "title": "会员活动",
+  "from_id": "admin",
+  "online_only": true,
+  "condition": {
+    "tags_and": ["vip"],
+    "tags_or": [],
+    "tags_not": ["churned"]
+  },
+  "content": {
+    "title": "活动开始",
+    "desc": "点击查看详情",
+    "data": {"url": "https://example.com/promo"}
+  }
+}
+```
+
+- 省略 `condition`（或全空）表示**全员**推送（`im_accounts.status=active`）。
+- `tags_and` / `tags_or` / `tags_not` 各最多 10 个；最终受众 = `(TagsAnd) ∧ (TagsOr) ∧ ¬(TagsNot)`（空集合该子条件恒真）。
+- 默认 `online_only=true`：不计会话未读、不落漫游，仅下行 `push.campaign`；在线投递为 0 且 `online_only=false` 时走离线 stub。
+- 任务异步分批扇出，独立 MQ topic `im.push.campaign` + 消费组 `cg-campaign`，避免堵塞 `im.msg.push`。
+
+客户端下行：
+
+```json
+// push.campaign body
+{
+  "campaign_id": "camp_...",
+  "from_id": "admin",
+  "title": "活动开始",
+  "desc": "点击查看详情",
+  "data": {"url": "https://example.com/promo"}
+}
+```
+
+多机房就近接入（公开只读，无需 AdminSig）：
+
+| Method | Path | 说明 |
+| --- | --- | --- |
+| GET | `/v1/access/endpoints` | 返回配置的多区域接入地址列表（`region_id`/`ws_url`/`http_base`/`priority`），供客户端探测与故障切换 |
 
 #### 审核错误码（5000–5099）
 

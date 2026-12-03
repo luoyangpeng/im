@@ -72,6 +72,14 @@ type ModerationAdmin interface {
 	ListHitsByAdmin(ctx context.Context, sdkAppID, fromID string, limit int) (any, int)
 }
 
+// CampaignAdmin 定义 Admin 运营推送与用户标签的最小接口（由 push 领域实现并注入）。
+type CampaignAdmin interface {
+	SetUserTagsByAdmin(ctx context.Context, sdkAppID, userID string, body json.RawMessage) (any, int)
+	GetUserTagsByAdmin(ctx context.Context, sdkAppID, userID string) (any, int)
+	CreateCampaignByAdmin(ctx context.Context, sdkAppID, adminUser string, body json.RawMessage) (any, int)
+	GetCampaignByAdmin(ctx context.Context, sdkAppID, campaignID string) (any, int)
+}
+
 // Handler 提供 /v1/admin/* 的统一 HTTP 路由与 AdminSig 鉴权。
 type Handler struct {
 	cfg        *config.Config
@@ -84,6 +92,7 @@ type Handler struct {
 	bridge     BridgeRouteAdmin
 	push       PushDeviceAdmin
 	moderation ModerationAdmin
+	campaign   CampaignAdmin
 	log        *slog.Logger
 	metrics    *metrics.Counters
 }
@@ -129,6 +138,11 @@ func (h *Handler) SetPushDeviceAdmin(p PushDeviceAdmin) {
 // SetModerationAdmin 注入内容审核管理处理器（S11）。
 func (h *Handler) SetModerationAdmin(m ModerationAdmin) {
 	h.moderation = m
+}
+
+// SetCampaignAdmin 注入运营推送与用户标签管理处理器（S16）。
+func (h *Handler) SetCampaignAdmin(c CampaignAdmin) {
+	h.campaign = c
 }
 
 // ServeHTTP 统一执行 AdminSig 鉴权、Nonce 防重放后分发至各管理端点。
@@ -181,6 +195,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodDelete && strings.HasPrefix(relPath, "/push/devices/"):
 		deviceID := strings.TrimPrefix(relPath, "/push/devices/")
 		h.handleDeletePushDevice(w, r, sdkAppID, deviceID)
+	case r.Method == http.MethodPut && strings.HasPrefix(relPath, "/users/") && strings.HasSuffix(relPath, "/tags"):
+		userID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/users/"), "/tags")
+		h.handleSetUserTags(w, r, sdkAppID, userID, rawBody)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/users/") && strings.HasSuffix(relPath, "/tags"):
+		userID := strings.TrimSuffix(strings.TrimPrefix(relPath, "/users/"), "/tags")
+		h.handleGetUserTags(w, r, sdkAppID, userID)
+	case r.Method == http.MethodPost && relPath == "/push/campaigns":
+		h.handleCreateCampaign(w, r, sdkAppID, rawBody)
+	case r.Method == http.MethodGet && strings.HasPrefix(relPath, "/push/campaigns/"):
+		campaignID := strings.TrimPrefix(relPath, "/push/campaigns/")
+		h.handleGetCampaign(w, r, sdkAppID, campaignID)
 	case r.Method == http.MethodPost && relPath == "/moderation/strategies":
 		h.handleUpsertModerationStrategy(w, r, sdkAppID, rawBody)
 	case r.Method == http.MethodPost && relPath == "/moderation/words":
@@ -710,6 +735,88 @@ func (h *Handler) handleListModerationHits(w http.ResponseWriter, r *http.Reques
 		h.metrics.AdminReqFail.Add(1)
 		status := http.StatusBadRequest
 		if code == errcode.Internal {
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleSetUserTags(w http.ResponseWriter, r *http.Request, sdkAppID, userID string, rawBody []byte) {
+	if h.campaign == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "campaign admin not configured", nil)
+		return
+	}
+	resp, code := h.campaign.SetUserTagsByAdmin(r.Context(), sdkAppID, userID, rawBody)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.Internal {
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleGetUserTags(w http.ResponseWriter, r *http.Request, sdkAppID, userID string) {
+	if h.campaign == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "campaign admin not configured", nil)
+		return
+	}
+	resp, code := h.campaign.GetUserTagsByAdmin(r.Context(), sdkAppID, userID)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.Internal {
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleCreateCampaign(w http.ResponseWriter, r *http.Request, sdkAppID string, rawBody []byte) {
+	if h.campaign == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "campaign admin not configured", nil)
+		return
+	}
+	adminUser := strings.TrimSpace(r.Header.Get("X-Admin-User"))
+	resp, code := h.campaign.CreateCampaignByAdmin(r.Context(), sdkAppID, adminUser, rawBody)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		switch code {
+		case errcode.Internal:
+			status = http.StatusInternalServerError
+		case errcode.PushCampaignDisabled:
+			status = http.StatusServiceUnavailable
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleGetCampaign(w http.ResponseWriter, r *http.Request, sdkAppID, campaignID string) {
+	if h.campaign == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "campaign admin not configured", nil)
+		return
+	}
+	resp, code := h.campaign.GetCampaignByAdmin(r.Context(), sdkAppID, campaignID)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.PushCampaignNotFound {
+			status = http.StatusNotFound
+		} else if code == errcode.Internal {
 			status = http.StatusInternalServerError
 		}
 		h.writeResp(w, status, code, errcode.Message(code), nil)

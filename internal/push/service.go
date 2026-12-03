@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"im/internal/config"
 	"im/internal/pkg/errcode"
 	"im/internal/pkg/metrics"
 )
@@ -29,16 +30,24 @@ var (
 	}
 )
 
-// Service 编排推送设备 Token 注册、解绑与管理端查询。
+// Service 编排推送设备 Token、运营推送与用户标签。
 type Service struct {
-	store   DataStore
-	log     *slog.Logger
-	metrics *metrics.Counters
+	cfg           *config.Config
+	store         DataStore
+	campaignStore CampaignStore
+	broker        Broker
+	pusher        OnlinePusher
+	log           *slog.Logger
+	metrics       *metrics.Counters
 }
 
-// New 创建推送设备业务服务。
-func New(store DataStore, log *slog.Logger, m *metrics.Counters) *Service {
-	return &Service{store: store, log: log, metrics: m}
+// New 创建推送业务服务。
+func New(cfg *config.Config, store DataStore, log *slog.Logger, m *metrics.Counters) *Service {
+	svc := &Service{cfg: cfg, store: store, log: log, metrics: m}
+	if cs, ok := store.(CampaignStore); ok {
+		svc.campaignStore = cs
+	}
+	return svc
 }
 
 // RegisterToken 处理 push.token.register。

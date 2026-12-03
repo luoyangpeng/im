@@ -1,4 +1,4 @@
-// worker 是 IM 异步任务消费者进程（S9c/S9d/S11/S15）：消费 im.msg.push、im.callback、im.msg.audit 与 im.desk.bot。
+// worker 是 IM 异步任务消费者进程（S9c/S9d/S11/S15/S16）：消费 im.msg.push、im.callback、im.msg.audit、im.desk.bot 与 im.push.campaign。
 // 开启集群时通过服务发现 + RoutePush 跨节点投递；无本机 Hub。
 // 用法：worker -config configs/config.yaml
 package main
@@ -80,7 +80,7 @@ func main() {
 	broker := mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
 	cbDispatcher := callback.New(cfg, logger, counters)
 	pushStore := push.NewStore(db)
-	pushSvc := push.New(pushStore, logger, counters)
+	pushSvc := push.New(cfg, pushStore, logger, counters)
 
 	routes := gateway.NewRouteStore(rdb)
 	registry := discovery.NewRegistry(rdb, cfg.Server.DiscoveryTTL)
@@ -97,6 +97,8 @@ func main() {
 		counters,
 	)
 	logger.Info("worker cluster RoutePush enabled")
+	pushSvc.SetOnlinePusher(cluster)
+	pushSvc.SetBroker(broker)
 
 	c2cStore := c2c.NewStore(db, rdb)
 	c2cSvc := c2c.New(cfg, c2cStore, cluster, logger, counters)
@@ -130,6 +132,7 @@ func main() {
 	runner := worker.New(cfg, broker, cluster, pushSvc, cbDispatcher, logger, counters)
 	runner.SetAuditHandler(modSvc)
 	runner.SetDeskBotHandler(deskSvc)
+	runner.SetCampaignHandler(pushSvc)
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
@@ -139,10 +142,12 @@ func main() {
 		"callback_topic", cfg.MQ.TopicCallback,
 		"msg_audit_topic", cfg.MQ.TopicMsgAudit,
 		"desk_bot_topic", cfg.MQ.TopicDeskBot,
+		"push_campaign_topic", cfg.MQ.TopicPushCampaign,
 		"group_push", cfg.Worker.GroupPush,
 		"group_callback", cfg.Worker.GroupCallback,
 		"group_audit", cfg.Worker.GroupAudit,
 		"group_desk_bot", cfg.Worker.GroupDeskBot,
+		"group_campaign", cfg.Worker.GroupCampaign,
 	)
 
 	sigCh := make(chan os.Signal, 1)

@@ -61,6 +61,14 @@ type Counters struct {
 	MQRetry              atomic.Int64 // MQ 重试入队累计次数
 	MQDLQ                atomic.Int64 // MQ 进入死信累计次数
 	OfflinePushStub      atomic.Int64 // 离线推送 stub 触发累计次数
+	CampaignCreateOK     atomic.Int64 // 运营推送任务创建成功累计次数
+	CampaignCreateFail   atomic.Int64 // 运营推送任务创建失败累计次数
+	CampaignBatchOK      atomic.Int64 // 运营推送分批扇出成功累计次数
+	CampaignBatchFail    atomic.Int64 // 运营推送分批扇出失败累计次数
+	CampaignDeliverOK    atomic.Int64 // 运营推送单用户投递成功累计次数
+	CampaignDeliverFail  atomic.Int64 // 运营推送单用户投递失败累计次数
+	UserTagOK            atomic.Int64 // 用户标签写入成功累计次数
+	UserTagFail          atomic.Int64 // 用户标签写入失败累计次数
 	Kick                 atomic.Int64 // 触发踢下线累计次数
 	RoutePushOK          atomic.Int64 // 本机处理 RoutePush 成功次数
 	RoutePushDelivered   atomic.Int64 // RoutePush 成功入队连接数累计
@@ -154,6 +162,14 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"mq_retry":                c.MQRetry.Load(),
 		"mq_dlq":                  c.MQDLQ.Load(),
 		"offline_push_stub":       c.OfflinePushStub.Load(),
+		"campaign_create_ok":      c.CampaignCreateOK.Load(),
+		"campaign_create_fail":    c.CampaignCreateFail.Load(),
+		"campaign_batch_ok":       c.CampaignBatchOK.Load(),
+		"campaign_batch_fail":     c.CampaignBatchFail.Load(),
+		"campaign_deliver_ok":     c.CampaignDeliverOK.Load(),
+		"campaign_deliver_fail":   c.CampaignDeliverFail.Load(),
+		"user_tag_ok":             c.UserTagOK.Load(),
+		"user_tag_fail":           c.UserTagFail.Load(),
 		"kick":                    c.Kick.Load(),
 		"route_push_ok":           c.RoutePushOK.Load(),
 		"route_push_delivered":    c.RoutePushDelivered.Load(),

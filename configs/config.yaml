@@ -183,8 +183,24 @@ desk:
   # FAQ 连续未命中转人工默认阈值
   faq_miss_threshold: 2
 
+campaign:
+  # S16 运营推送（全员/标签）；关闭后创建任务返回 3015
+  enabled: true
+  batch_size: 200
+  batch_interval: 50ms
+  max_tags_per_user: 20
+  max_condition_tags: 10
+
+access:
+  # S16 多机房就近接入发现（公开 GET /v1/access/endpoints）
+  endpoints:
+    - region_id: r1
+      ws_url: "ws://127.0.0.1:8080/ws"
+      http_base: "http://127.0.0.1:8080"
+      priority: 10
+
 mq:
-  # S9c/S11/S15：启用 Redis Streams 承接 im.msg.push / im.callback / im.msg.audit / im.desk.bot
+  # S9c/S11/S15/S16：启用 Redis Streams 承接推送/回调/审核/Desk Bot/运营推送
   enabled: true
   driver: redis_streams
   maxlen: 100000
@@ -195,6 +211,7 @@ mq:
   topic_callback: "im.callback"
   topic_msg_audit: "im.msg.audit"
   topic_desk_bot: "im.desk.bot"
+  topic_push_campaign: "im.push.campaign"
 
 worker:
   # cmd/im 同进程是否启动 MQ 消费协程（独立 cmd/worker 始终消费）
@@ -203,10 +220,12 @@ worker:
   consumer_callback: "callback-1"
   consumer_audit: "audit-1"
   consumer_desk_bot: "desk-bot-1"
+  consumer_campaign: "campaign-1"
   group_push: "cg-push"
   group_callback: "cg-callback"
   group_audit: "cg-audit"
   group_desk_bot: "cg-desk-bot"
+  group_campaign: "cg-campaign"
 
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）

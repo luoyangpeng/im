@@ -61,11 +61,14 @@ const (
 	PresenceInvalidParam = 2401 // Presence 请求参数缺失、格式错误或超限
 
 	// 推送 / 媒体上传 3000–3099（媒体 3001–3003；推送设备 3011+）
-	MediaInvalidParam   = 3001 // 媒体上传参数非法、MIME 不支持或超大小上限
-	MediaUploadNotFound = 3002 // 媒体上传票据不存在、已过期或无权确认
-	MediaStorageFailed  = 3003 // 媒体存储签名或校验失败
-	PushInvalidParam    = 3011 // 推送设备 Token 参数非法
-	PushDeviceNotFound  = 3012 // 推送设备不存在
+	MediaInvalidParam        = 3001 // 媒体上传参数非法、MIME 不支持或超大小上限
+	MediaUploadNotFound      = 3002 // 媒体上传票据不存在、已过期或无权确认
+	MediaStorageFailed       = 3003 // 媒体存储签名或校验失败
+	PushInvalidParam         = 3011 // 推送设备 Token 参数非法
+	PushDeviceNotFound       = 3012 // 推送设备不存在
+	PushCampaignInvalidParam = 3013 // 运营推送 / 用户标签参数非法
+	PushCampaignNotFound     = 3014 // 运营推送任务不存在
+	PushCampaignDisabled     = 3015 // 运营推送功能开关关闭
 
 	// 音视频信令 4000–4099
 	AVInvalidParam     = 4001 // 信令参数缺失、格式错误或超限
@@ -190,6 +193,12 @@ func Message(code int) string {
 		return "invalid push device param"
 	case PushDeviceNotFound:
 		return "push device not found"
+	case PushCampaignInvalidParam:
+		return "invalid push campaign or tag param"
+	case PushCampaignNotFound:
+		return "push campaign not found"
+	case PushCampaignDisabled:
+		return "push campaign disabled"
 	case AVInvalidParam:
 		return "invalid av signaling param"
 	case AVCallNotFound:

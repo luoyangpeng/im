@@ -62,6 +62,10 @@ const (
 	defaultDeskDefaultSkillGroup          = "sg_support"
 	defaultDeskDefaultBotID               = "bot_default"
 	defaultDeskFAQMissThreshold     int   = 2
+	defaultCampaignBatchSize        int   = 200
+	defaultCampaignBatchInterval          = 50 * time.Millisecond
+	defaultCampaignMaxTagsPerUser   int   = 20
+	defaultCampaignMaxConditionTags int   = 10
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -82,6 +86,8 @@ type Config struct {
 	Moderation   ModerationConfig   `yaml:"moderation"`
 	AV           AVConfig           `yaml:"av"`
 	Desk         DeskConfig         `yaml:"desk"`
+	Campaign     CampaignConfig     `yaml:"campaign"`
+	Access       AccessConfig       `yaml:"access"`
 	MQ           MQConfig           `yaml:"mq"`
 	Worker       WorkerConfig       `yaml:"worker"`
 	Log          LogConfig          `yaml:"log"`
@@ -246,18 +252,41 @@ type DeskConfig struct {
 	FAQMissThreshold  int           `yaml:"faq_miss_threshold"`  // FAQ 连续未命中转人工阈值默认值，默认 2
 }
 
+// CampaignConfig 定义运营推送（全员/标签）参数（S16）。
+type CampaignConfig struct {
+	Enabled          bool          `yaml:"enabled"`            // 功能开关；关闭时创建任务返回 PushCampaignDisabled
+	BatchSize        int           `yaml:"batch_size"`         // 单批扇出用户数，默认 200
+	BatchInterval    time.Duration `yaml:"batch_interval"`     // 批间续跑间隔，默认 50ms（限流，避免头堵聊天推送）
+	MaxTagsPerUser   int           `yaml:"max_tags_per_user"`  // 单用户标签数上限，默认 20
+	MaxConditionTags int           `yaml:"max_condition_tags"` // 单个条件数组（and/or/not）标签数上限，默认 10
+}
+
+// AccessEndpoint 描述一个区域的客户端接入地址。
+type AccessEndpoint struct {
+	RegionID string `yaml:"region_id"` // 机房/区域标识
+	WSURL    string `yaml:"ws_url"`    // WebSocket 完整 URL
+	HTTPBase string `yaml:"http_base"` // HTTP API 根地址
+	Priority int    `yaml:"priority"`  // 优先级，数值越大越优先
+}
+
+// AccessConfig 定义多机房就近接入发现（S16）。
+type AccessConfig struct {
+	Endpoints []AccessEndpoint `yaml:"endpoints"` // 公开 /v1/access/endpoints 返回的列表
+}
+
 // MQConfig 定义异步消息队列参数（S9c 默认 Redis Streams）。
 type MQConfig struct {
-	Enabled       bool          `yaml:"enabled"`         // 是否启用 MQ；关闭时回调回退进程内队列
-	Driver        string        `yaml:"driver"`          // redis_streams（预留 kafka）
-	Maxlen        int64         `yaml:"maxlen"`          // Stream 近似最大长度，默认 100000
-	ReadCount     int64         `yaml:"read_count"`      // 每次 XREADGROUP 条数，默认 16
-	Block         time.Duration `yaml:"block"`           // XREADGROUP 阻塞等待，默认 2s
-	RetryMax      int           `yaml:"retry_max"`       // 消费失败最大重试次数，默认 3
-	TopicMsgPush  string        `yaml:"topic_msg_push"`  // 逻辑 topic，默认 im.msg.push
-	TopicCallback string        `yaml:"topic_callback"`  // 逻辑 topic，默认 im.callback
-	TopicMsgAudit string        `yaml:"topic_msg_audit"` // 逻辑 topic，默认 im.msg.audit
-	TopicDeskBot  string        `yaml:"topic_desk_bot"`  // 逻辑 topic，默认 im.desk.bot（S15）
+	Enabled           bool          `yaml:"enabled"`             // 是否启用 MQ；关闭时回调回退进程内队列
+	Driver            string        `yaml:"driver"`              // redis_streams（预留 kafka）
+	Maxlen            int64         `yaml:"maxlen"`              // Stream 近似最大长度，默认 100000
+	ReadCount         int64         `yaml:"read_count"`          // 每次 XREADGROUP 条数，默认 16
+	Block             time.Duration `yaml:"block"`               // XREADGROUP 阻塞等待，默认 2s
+	RetryMax          int           `yaml:"retry_max"`           // 消费失败最大重试次数，默认 3
+	TopicMsgPush      string        `yaml:"topic_msg_push"`      // 逻辑 topic，默认 im.msg.push
+	TopicCallback     string        `yaml:"topic_callback"`      // 逻辑 topic，默认 im.callback
+	TopicMsgAudit     string        `yaml:"topic_msg_audit"`     // 逻辑 topic，默认 im.msg.audit
+	TopicDeskBot      string        `yaml:"topic_desk_bot"`      // 逻辑 topic，默认 im.desk.bot（S15）
+	TopicPushCampaign string        `yaml:"topic_push_campaign"` // 逻辑 topic，默认 im.push.campaign（S16）
 }
 
 // WorkerConfig 定义后台 Worker 进程/协程参数。
@@ -267,10 +296,12 @@ type WorkerConfig struct {
 	ConsumerCallback string `yaml:"consumer_callback"` // callback 消费者名，默认 callback-1
 	ConsumerAudit    string `yaml:"consumer_audit"`    // audit 消费者名，默认 audit-1
 	ConsumerDeskBot  string `yaml:"consumer_desk_bot"` // desk bot 消费者名，默认 desk-bot-1
+	ConsumerCampaign string `yaml:"consumer_campaign"` // campaign 消费者名，默认 campaign-1
 	GroupPush        string `yaml:"group_push"`        // push 消费组，默认 cg-push
 	GroupCallback    string `yaml:"group_callback"`    // callback 消费组，默认 cg-callback
 	GroupAudit       string `yaml:"group_audit"`       // audit 消费组，默认 cg-audit
 	GroupDeskBot     string `yaml:"group_desk_bot"`    // desk bot 消费组，默认 cg-desk-bot
+	GroupCampaign    string `yaml:"group_campaign"`    // campaign 消费组，默认 cg-campaign
 }
 
 // LogConfig 定义日志输出配置。
@@ -406,17 +437,30 @@ func Default() *Config {
 			SkipBotOnStart:    true,
 			FAQMissThreshold:  defaultDeskFAQMissThreshold,
 		},
+		Campaign: CampaignConfig{
+			Enabled:          true,
+			BatchSize:        defaultCampaignBatchSize,
+			BatchInterval:    defaultCampaignBatchInterval,
+			MaxTagsPerUser:   defaultCampaignMaxTagsPerUser,
+			MaxConditionTags: defaultCampaignMaxConditionTags,
+		},
+		Access: AccessConfig{
+			Endpoints: []AccessEndpoint{
+				{RegionID: "r1", WSURL: "ws://127.0.0.1:8080/ws", HTTPBase: "http://127.0.0.1:8080", Priority: 10},
+			},
+		},
 		MQ: MQConfig{
-			Enabled:       true,
-			Driver:        "redis_streams",
-			Maxlen:        defaultMQMaxlen,
-			ReadCount:     defaultMQReadCount,
-			Block:         defaultMQBlock,
-			RetryMax:      defaultMQRetryMax,
-			TopicMsgPush:  "im.msg.push",
-			TopicCallback: "im.callback",
-			TopicMsgAudit: "im.msg.audit",
-			TopicDeskBot:  "im.desk.bot",
+			Enabled:           true,
+			Driver:            "redis_streams",
+			Maxlen:            defaultMQMaxlen,
+			ReadCount:         defaultMQReadCount,
+			Block:             defaultMQBlock,
+			RetryMax:          defaultMQRetryMax,
+			TopicMsgPush:      "im.msg.push",
+			TopicCallback:     "im.callback",
+			TopicMsgAudit:     "im.msg.audit",
+			TopicDeskBot:      "im.desk.bot",
+			TopicPushCampaign: "im.push.campaign",
 		},
 		Worker: WorkerConfig{
 			Enabled:          true,
@@ -424,10 +468,12 @@ func Default() *Config {
 			ConsumerCallback: "callback-1",
 			ConsumerAudit:    "audit-1",
 			ConsumerDeskBot:  "desk-bot-1",
+			ConsumerCampaign: "campaign-1",
 			GroupPush:        "cg-push",
 			GroupCallback:    "cg-callback",
 			GroupAudit:       "cg-audit",
 			GroupDeskBot:     "cg-desk-bot",
+			GroupCampaign:    "cg-campaign",
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -754,6 +800,24 @@ func (c *Config) Validate() error {
 	if c.MQ.TopicDeskBot == "" {
 		c.MQ.TopicDeskBot = "im.desk.bot"
 	}
+	if c.MQ.TopicPushCampaign == "" {
+		c.MQ.TopicPushCampaign = "im.push.campaign"
+	}
+	if c.Campaign.BatchSize <= 0 {
+		c.Campaign.BatchSize = defaultCampaignBatchSize
+	}
+	if c.Campaign.BatchInterval < 0 {
+		c.Campaign.BatchInterval = defaultCampaignBatchInterval
+	}
+	if c.Campaign.BatchInterval == 0 {
+		c.Campaign.BatchInterval = defaultCampaignBatchInterval
+	}
+	if c.Campaign.MaxTagsPerUser <= 0 {
+		c.Campaign.MaxTagsPerUser = defaultCampaignMaxTagsPerUser
+	}
+	if c.Campaign.MaxConditionTags <= 0 {
+		c.Campaign.MaxConditionTags = defaultCampaignMaxConditionTags
+	}
 	if c.Worker.ConsumerPush == "" {
 		c.Worker.ConsumerPush = "push-1"
 	}
@@ -766,6 +830,9 @@ func (c *Config) Validate() error {
 	if c.Worker.ConsumerDeskBot == "" {
 		c.Worker.ConsumerDeskBot = "desk-bot-1"
 	}
+	if c.Worker.ConsumerCampaign == "" {
+		c.Worker.ConsumerCampaign = "campaign-1"
+	}
 	if c.Worker.GroupPush == "" {
 		c.Worker.GroupPush = "cg-push"
 	}
@@ -777,6 +844,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Worker.GroupDeskBot == "" {
 		c.Worker.GroupDeskBot = "cg-desk-bot"
+	}
+	if c.Worker.GroupCampaign == "" {
+		c.Worker.GroupCampaign = "cg-campaign"
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second

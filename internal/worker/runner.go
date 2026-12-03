@@ -1,4 +1,4 @@
-// Package worker 实现 S9c/S11/S15 MQ 消费者：im.msg.push、im.callback、im.msg.audit 与 im.desk.bot。
+// Package worker 实现 S9c/S11/S15/S16 MQ 消费者：im.msg.push、im.callback、im.msg.audit、im.desk.bot 与 im.push.campaign。
 package worker
 
 import (
@@ -39,7 +39,12 @@ type DeskBotHandler interface {
 	HandleBot(ctx context.Context, env mq.Envelope) error
 }
 
-// Runner 编排 push / callback / audit / desk-bot 消费循环。
+// CampaignHandler 定义运营推送消费接口（由 push.Service 实现）。
+type CampaignHandler interface {
+	HandleCampaign(ctx context.Context, env mq.Envelope) error
+}
+
+// Runner 编排 push / callback / audit / desk-bot / campaign 消费循环。
 type Runner struct {
 	cfg      *config.Config
 	broker   mq.Broker
@@ -48,6 +53,7 @@ type Runner struct {
 	callback CallbackDeliverer
 	audit    AuditHandler
 	deskBot  DeskBotHandler
+	campaign CampaignHandler
 	log      *slog.Logger
 	metrics  *metrics.Counters
 	wg       sync.WaitGroup
@@ -84,13 +90,21 @@ func (r *Runner) SetDeskBotHandler(h DeskBotHandler) {
 	r.deskBot = h
 }
 
-// Start 启动 push / callback /（可选）audit / desk-bot 消费协程。
+// SetCampaignHandler 注入运营推送消费者（S16；可为空则跳过 campaign topic）。
+func (r *Runner) SetCampaignHandler(h CampaignHandler) {
+	r.campaign = h
+}
+
+// Start 启动 push / callback /（可选）audit / desk-bot / campaign 消费协程。
 func (r *Runner) Start(ctx context.Context) {
 	n := 2
 	if r.audit != nil {
 		n++
 	}
 	if r.deskBot != nil {
+		n++
+	}
+	if r.campaign != nil {
 		n++
 	}
 	r.wg.Add(n)
@@ -155,6 +169,27 @@ func (r *Runner) Start(ctx context.Context) {
 			err := r.broker.Consume(ctx, topic, group, consumer, r.handleDeskBot)
 			if err != nil && ctx.Err() == nil {
 				r.log.Error("desk bot consumer exited", "err", err)
+			}
+		}()
+	}
+	if r.campaign != nil {
+		go func() {
+			defer r.wg.Done()
+			topic := r.cfg.MQ.TopicPushCampaign
+			if topic == "" {
+				topic = mq.TopicPushCampaign
+			}
+			group := r.cfg.Worker.GroupCampaign
+			if group == "" {
+				group = "cg-campaign"
+			}
+			consumer := r.cfg.Worker.ConsumerCampaign
+			if consumer == "" {
+				consumer = "campaign-1"
+			}
+			err := r.broker.Consume(ctx, topic, group, consumer, r.handleCampaign)
+			if err != nil && ctx.Err() == nil {
+				r.log.Error("campaign consumer exited", "err", err)
 			}
 		}()
 	}
@@ -246,4 +281,11 @@ func (r *Runner) handleDeskBot(ctx context.Context, env mq.Envelope) error {
 		return fmt.Errorf("desk bot handler not configured")
 	}
 	return r.deskBot.HandleBot(ctx, env)
+}
+
+func (r *Runner) handleCampaign(ctx context.Context, env mq.Envelope) error {
+	if r.campaign == nil {
+		return fmt.Errorf("campaign handler not configured")
+	}
+	return r.campaign.HandleCampaign(ctx, env)
 }

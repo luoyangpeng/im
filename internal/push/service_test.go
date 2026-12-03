@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"im/internal/config"
 	"im/internal/pkg/errcode"
 	"im/internal/pkg/metrics"
 )
@@ -76,7 +77,8 @@ func (m *memStore) ListDevices(_ context.Context, sdkAppID, userID string, limit
 }
 
 func testService(store DataStore) *Service {
-	return New(store, slog.New(slog.NewTextHandler(io.Discard, nil)), &metrics.Counters{})
+	cfg := config.Default()
+	return New(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)), &metrics.Counters{})
 }
 
 func TestRegisterAndUnregister(t *testing.T) {

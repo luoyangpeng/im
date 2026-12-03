@@ -298,6 +298,35 @@ MySQL 表 `conversations`（S4）：
 - `uniq_app_vendor_token(sdk_app_id, vendor, token)`（同一物理 Token 切换账号登录时，注册路径先解绑旧绑定再 upsert 到新账号，防止向旧账号串推）
 - `idx_app_user_updated(sdk_app_id, user_id, updated_at)`（Admin 按用户列举设备）
 
+### 3.9.1 user_tags（运营标签，S16）
+
+物理表：`im_user_tags`（迁移 `00013_create_push_campaign.sql`）。
+
+| 字段 | 说明 |
+| --- | --- |
+| `sdk_app_id` / `user_id` / `tag` | 租户下用户标签；`tag` 最长 64，同租户 `(user_id, tag)` 唯一 |
+| `created_at` | 打标时间（UTC） |
+
+索引：`uniq_app_user_tag(sdk_app_id, user_id, tag)`；`idx_app_tag_user(sdk_app_id, tag, user_id)`（标签受众分页）。
+
+### 3.9.2 push_campaigns（运营推送任务，S16）
+
+物理表：`im_push_campaigns`（迁移 `00013`）。
+
+| 字段 | 说明 |
+| --- | --- |
+| `campaign_id` | 任务业务 ID |
+| `title` / `from_id` | 运维标题与下行展示发送方 |
+| `body_json` | 下行 `push.campaign` body |
+| `audience_type` | `all` \| `tags` |
+| `condition_json` | `{tags_and,tags_or,tags_not}` |
+| `online_only` | 仅在线推送时不计未读/漫游 |
+| `status` | `pending` / `running` / `done` / `failed` / `cancelled` |
+| `total_targets` / `sent_count` / `fail_count` | 进度计数 |
+| `cursor_user_id` | 分批扇出游标 |
+
+索引：`uniq_app_campaign(sdk_app_id, campaign_id)`；`idx_app_status_created(sdk_app_id, status, created_at)`。
+
 ### 3.10 moderation_hits
 
 ```json
@@ -537,9 +566,11 @@ MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。
 | `mq:im.msg.push` | Stream | S9c Redis Streams：在线/离线推送任务（逻辑 topic `im.msg.push`） | 可配 MAXLEN |
 | `mq:im.callback` | Stream | S9c Redis Streams：异步第三方回调（逻辑 topic `im.callback`） | 可配 MAXLEN |
 | `mq:im.msg.audit` | Stream | S11 Redis Streams：异步内容审核（逻辑 topic `im.msg.audit`） | 可配 MAXLEN |
+| `mq:im.push.campaign` | Stream | S16 Redis Streams：运营推送分批扇出（逻辑 topic `im.push.campaign`） | 可配 MAXLEN |
 | `mq:im.msg.push.dlq` | Stream | `im.msg.push` 死信 | 长期 |
 | `mq:im.callback.dlq` | Stream | `im.callback` 死信 | 长期 |
 | `mq:im.msg.audit.dlq` | Stream | `im.msg.audit` 死信 | 长期 |
+| `mq:im.push.campaign.dlq` | Stream | `im.push.campaign` 死信 | 长期 |
 | `mod:words_ver:{app}` | String(Int) | 敏感词库版本号（变更递增，驱动进程内缓存失效） | 90d |
 | `discovery:conn:{node_id}` | String(JSON) | S9d Conn 节点租约：`{node_id,grpc_addr,region_id,updated_at}` | `discovery_ttl`（默认 15s，心跳续约） |
 | `discovery:conn:index` | Set | 已注册 Conn `node_id` 索引（Resolve 时清理僵尸成员） | 无（随成员删减） |
@@ -555,7 +586,7 @@ MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。
 | `im.callback` | 多模块 | Callback Worker | 第三方回调（AfterSendMsg 等） |
 | `im.group.fanout` | Group | Fanout Worker | 大群扇出 |
 | `im.av.signal` | AV Signaling | Push | 信令下行补偿 |
-| `im.push.campaign` | Admin | Campaign Push | 运营推送（后期） |
+| `im.push.campaign` | Admin / Campaign Worker 自续 | Campaign Push Worker | 运营推送分批扇出（与 `im.msg.push` 物理隔离） |
 | `im.desk.bot` | Desk | Bot Worker | 机器人异步回复 / RAG |
 | `im.desk.route` | Desk | Routing Worker | 分配、超时升级 |
 | `im.*.dlq` | 各消费者 | 运维 | 死信 |
@@ -565,7 +596,7 @@ MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。
 ### 5.1 S9c 落地（Redis Streams MVP）
 
 - **驱动**：默认 `redis_streams`（复用现有 Redis；抽象 `Broker` 预留后续 Kafka/RocketMQ）
-- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback` / `cg-audit`（S11）/ `cg-desk-bot`（S15）
+- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback` / `cg-audit`（S11）/ `cg-desk-bot`（S15）/ `cg-campaign`（S16）
 - **重试**：消费者失败后 `retry+1` 重新入队并指数退避；超过 `retry_max` 写入对应 DLQ
 - **`im.msg.push` payload 示例**：
 

@@ -2924,5 +2924,5 @@ docs/architecture/
 [ ] S13 管理后台 UI
 [ ] S14 Desk 人工
 [x] S15 Desk Bot
-[ ] S16 多机房 / 运营推送
+[x] S16 多机房 / 运营推送（标签与全员 Campaign + im.push.campaign + 接入地址发现；跨机房热备实操后续）
 ```

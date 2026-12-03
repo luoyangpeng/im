@@ -15,6 +15,8 @@ const (
 	TopicMsgAudit = "im.msg.audit"
 	// TopicDeskBot 为 Desk 机器人异步回复逻辑 topic。
 	TopicDeskBot = "im.desk.bot"
+	// TopicPushCampaign 为运营推送分批扇出逻辑 topic（与 im.msg.push 隔离）。
+	TopicPushCampaign = "im.push.campaign"
 )
 
 // Envelope 为跨 topic 统一消息信封，序列化进 Stream 字段。
@@ -79,4 +81,9 @@ type DeskBotPayload struct {
 	MsgType   int            `json:"msg_type"`
 	Content   map[string]any `json:"content"`
 	CreatedAt string         `json:"created_at"` // RFC3339 UTC
+}
+
+// CampaignPayload 为 im.push.campaign 的业务载荷（按 campaign_id 分批续跑）。
+type CampaignPayload struct {
+	CampaignID string `json:"campaign_id"`
 }

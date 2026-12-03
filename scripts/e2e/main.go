@@ -1262,6 +1262,76 @@ func main() {
 	}
 	fmt.Println("[ok] S15: desk bot welcome / FAQ / transfer human")
 
+	// S16: 多接入地址发现
+	accessResp, err := http.Get(baseHTTP + "/v1/access/endpoints")
+	must(err)
+	accessRaw, err := io.ReadAll(accessResp.Body)
+	_ = accessResp.Body.Close()
+	must(err)
+	var accessOut map[string]any
+	must(json.Unmarshal(accessRaw, &accessOut))
+	if accessOut["code"].(float64) != 0 {
+		panic(fmt.Sprintf("access endpoints failed: %s", string(accessRaw)))
+	}
+	accessData, _ := accessOut["data"].(map[string]any)
+	accessEps, _ := accessData["endpoints"].([]any)
+	if len(accessEps) == 0 {
+		panic("access endpoints empty")
+	}
+	fmt.Println("[ok] S16: access endpoints discovery")
+
+	// S16: 用户标签 + 标签运营推送
+	st, out = adminRequest(http.MethodPut, "/v1/admin/users/u_a/tags", map[string]any{
+		"op": "replace", "tags": []string{"vip", "e2e"},
+	})
+	if st != 200 || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("set tags failed: status=%d body=%v", st, out))
+	}
+	st, out = adminRequest(http.MethodPost, "/v1/admin/push/campaigns", map[string]any{
+		"title": "e2e_campaign",
+		"condition": map[string]any{
+			"tags_and": []string{"vip"},
+		},
+		"content": map[string]any{
+			"title": "S16活动",
+			"desc":  "标签推送验收",
+			"data":  map[string]any{"scene": "e2e"},
+		},
+	})
+	if st != 200 || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("create campaign failed: status=%d body=%v", st, out))
+	}
+	campData, _ := out["data"].(map[string]any)
+	campaignID, _ := campData["campaign_id"].(string)
+	if campaignID == "" {
+		panic(fmt.Sprintf("campaign_id missing: %v", out))
+	}
+	campPush := readUntil(a2, func(f frame) bool { return f.Cmd == "push.campaign" })
+	var campBody map[string]any
+	must(json.Unmarshal(campPush.Body, &campBody))
+	if campBody["campaign_id"] != campaignID || campBody["title"] != "S16活动" {
+		panic(fmt.Sprintf("campaign push mismatch: %s", string(campPush.Body)))
+	}
+	deadlineCamp := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadlineCamp) {
+		st, out = adminRequest(http.MethodGet, "/v1/admin/push/campaigns/"+campaignID, nil)
+		if st == 200 && int(out["code"].(float64)) == errcode.OK {
+			d, _ := out["data"].(map[string]any)
+			if d["status"] == "done" {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	st, out = adminRequest(http.MethodGet, "/v1/admin/push/campaigns/"+campaignID, nil)
+	if st != 200 || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("get campaign failed: %v", out))
+	}
+	if out["data"].(map[string]any)["status"] != "done" {
+		panic(fmt.Sprintf("campaign not done: %v", out["data"]))
+	}
+	fmt.Println("[ok] S16: tag campaign push.campaign")
+
 	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
 	deadline := time.Now().Add(5 * time.Second)
 	var mqPublishOK float64
