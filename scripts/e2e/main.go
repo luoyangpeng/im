@@ -1014,6 +1014,45 @@ func main() {
 	}
 	fmt.Println("[ok] S10: public approve / avchatroom live push / roam forbidden")
 
+	// S11: 同步敏感词拦截 + 异步富媒体违规撤回
+	modWordStatus, modWordOut := adminRequest(http.MethodPost, "/v1/admin/moderation/words", map[string]any{
+		"op": "upsert",
+		"words": []map[string]any{
+			{"word": "e2e_block_word", "match_mode": "fuzzy", "label": "abuse", "action": "block"},
+		},
+	})
+	if modWordStatus != http.StatusOK || int(modWordOut["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("moderation upsert words failed: status=%d out=%v", modWordStatus, modWordOut))
+	}
+	badSendID := uuid.NewString()
+	badBody, _ := json.Marshal(map[string]any{
+		"to": "u_b", "type": 1, "client_msg_id": "c_e2e_mod_block",
+		"content": map[string]any{"text": "msg with e2e_block_word inside"},
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: badSendID, Body: badBody})
+	badAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == badSendID })
+	if badAck.codeVal() != errcode.ModerationBlocked {
+		panic(fmt.Sprintf("expected moderation blocked(%d), got %d", errcode.ModerationBlocked, badAck.codeVal()))
+	}
+	modImgSendID := uuid.NewString()
+	modImgBody, _ := json.Marshal(map[string]any{
+		"to": "u_b", "type": 2, "client_msg_id": "c_e2e_mod_img",
+		"content": map[string]any{"url": "http://127.0.0.1:9000/im-media/__audit_block__/e2e.png", "object_key": "__audit_block__/e2e.png"},
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: modImgSendID, Body: modImgBody})
+	modImgAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == modImgSendID })
+	if modImgAck.codeVal() != errcode.OK {
+		panic(fmt.Sprintf("image send for async audit failed: %d", modImgAck.codeVal()))
+	}
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.msg" })
+	_ = readUntil(b, func(f frame) bool { return f.Cmd == "push.c2c.revoke" })
+	_ = readUntil(a2, func(f frame) bool { return f.Cmd == "push.c2c.revoke" })
+	modHitsStatus, modHitsOut := adminRequest(http.MethodGet, "/v1/admin/moderation/hits?from_id=u_a&limit=20", nil)
+	if modHitsStatus != http.StatusOK || int(modHitsOut["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("moderation hits failed: status=%d out=%v", modHitsStatus, modHitsOut))
+	}
+	fmt.Println("[ok] S11: sync keyword block / async media revoke")
+
 	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
 	deadline := time.Now().Add(5 * time.Second)
 	var mqPublishOK float64

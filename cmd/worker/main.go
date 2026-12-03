@@ -1,4 +1,4 @@
-// worker 是 IM 异步任务消费者进程（S9c/S9d）：消费 im.msg.push 与 im.callback。
+// worker 是 IM 异步任务消费者进程（S9c/S9d/S11）：消费 im.msg.push、im.callback 与 im.msg.audit。
 // 开启集群时通过服务发现 + RoutePush 跨节点投递；无本机 Hub。
 // 用法：worker -config configs/config.yaml
 package main
@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,11 +16,14 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
 
+	"im/internal/c2c"
 	"im/internal/callback"
 	"im/internal/config"
 	"im/internal/connrpc"
 	"im/internal/discovery"
 	"im/internal/gateway"
+	"im/internal/group"
+	"im/internal/moderation"
 	"im/internal/mq"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
@@ -77,11 +81,9 @@ func main() {
 	pushStore := push.NewStore(db)
 	pushSvc := push.New(pushStore, logger, counters)
 
-	var mqPusher worker.OnlinePusher
-	var pool *connrpc.ClientPool
 	routes := gateway.NewRouteStore(rdb)
 	registry := discovery.NewRegistry(rdb, cfg.Server.DiscoveryTTL)
-	pool = connrpc.NewClientPool(registry, cfg.Server.GRPCDialTimeout)
+	pool := connrpc.NewClientPool(registry, cfg.Server.GRPCDialTimeout)
 	defer pool.Close()
 	cluster := connrpc.NewCluster(
 		cfg.Server.NodeID,
@@ -93,10 +95,35 @@ func main() {
 		logger,
 		counters,
 	)
-	mqPusher = cluster
 	logger.Info("worker cluster RoutePush enabled")
 
-	runner := worker.New(cfg, broker, mqPusher, pushSvc, cbDispatcher, logger, counters)
+	c2cStore := c2c.NewStore(db, rdb)
+	c2cSvc := c2c.New(cfg, c2cStore, cluster, logger, counters)
+	groupStore := group.NewStore(db, rdb)
+	groupSvc := group.New(cfg, groupStore, cluster, logger, counters)
+
+	modStore := moderation.NewStore(db, rdb)
+	modSvc := moderation.New(cfg, modStore, moderation.LocalAdapter{}, logger, counters)
+	modSvc.SetBroker(broker)
+	modSvc.SetRevoker(moderation.FuncRevoker{
+		C2C: func(ctx context.Context, sdkAppID, msgID string) error {
+			_, code := c2cSvc.ForceRevoke(ctx, sdkAppID, msgID, "moderation")
+			if code != 0 {
+				return fmt.Errorf("c2c force revoke code=%d", code)
+			}
+			return nil
+		},
+		Group: func(ctx context.Context, sdkAppID, msgID string) error {
+			_, code := groupSvc.ForceRevoke(ctx, sdkAppID, msgID)
+			if code != 0 {
+				return fmt.Errorf("group force revoke code=%d", code)
+			}
+			return nil
+		},
+	})
+
+	runner := worker.New(cfg, broker, cluster, pushSvc, cbDispatcher, logger, counters)
+	runner.SetAuditHandler(modSvc)
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
@@ -104,8 +131,10 @@ func main() {
 	logger.Info("worker started",
 		"msg_push_topic", cfg.MQ.TopicMsgPush,
 		"callback_topic", cfg.MQ.TopicCallback,
+		"msg_audit_topic", cfg.MQ.TopicMsgAudit,
 		"group_push", cfg.Worker.GroupPush,
 		"group_callback", cfg.Worker.GroupCallback,
+		"group_audit", cfg.Worker.GroupAudit,
 	)
 
 	sigCh := make(chan os.Signal, 1)

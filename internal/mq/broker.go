@@ -11,6 +11,8 @@ const (
 	TopicMsgPush = "im.msg.push"
 	// TopicCallback 为异步第三方回调逻辑 topic。
 	TopicCallback = "im.callback"
+	// TopicMsgAudit 为异步内容审核逻辑 topic。
+	TopicMsgAudit = "im.msg.audit"
 )
 
 // Envelope 为跨 topic 统一消息信封，序列化进 Stream 字段。
@@ -52,4 +54,15 @@ type PushTarget struct {
 type CallbackPayload struct {
 	Event string         `json:"event"`
 	Data  map[string]any `json:"data"`
+}
+
+// MsgAuditPayload 为 im.msg.audit 的业务载荷。
+type MsgAuditPayload struct {
+	ChatType  string         `json:"chat_type"` // c2c | group
+	MsgID     string         `json:"msg_id"`
+	FromID    string         `json:"from_id"`
+	TargetID  string         `json:"target_id"` // 单聊对端或群 ID
+	MsgType   int            `json:"msg_type"`
+	Content   map[string]any `json:"content"`
+	CreatedAt string         `json:"created_at"` // RFC3339 UTC
 }

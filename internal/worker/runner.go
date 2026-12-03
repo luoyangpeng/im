@@ -1,4 +1,4 @@
-// Package worker 实现 S9c MQ 消费者：im.msg.push 与 im.callback。
+// Package worker 实现 S9c/S11 MQ 消费者：im.msg.push、im.callback 与 im.msg.audit。
 package worker
 
 import (
@@ -29,13 +29,19 @@ type CallbackDeliverer interface {
 	DeliverAsyncEvent(ctx context.Context, sdkAppID, event string, data map[string]any) error
 }
 
-// Runner 编排 push / callback 两个消费循环。
+// AuditHandler 定义异步内容审核消费接口（由 moderation.Service 实现）。
+type AuditHandler interface {
+	HandleAudit(ctx context.Context, env mq.Envelope) error
+}
+
+// Runner 编排 push / callback / audit 消费循环。
 type Runner struct {
 	cfg      *config.Config
 	broker   mq.Broker
 	pusher   OnlinePusher
 	devices  OfflineDeviceSource
 	callback CallbackDeliverer
+	audit    AuditHandler
 	log      *slog.Logger
 	metrics  *metrics.Counters
 	wg       sync.WaitGroup
@@ -62,9 +68,18 @@ func New(
 	}
 }
 
-// Start 启动 push 与 callback 消费协程。
+// SetAuditHandler 注入内容审核消费者（S11；可为空则跳过 audit topic）。
+func (r *Runner) SetAuditHandler(h AuditHandler) {
+	r.audit = h
+}
+
+// Start 启动 push / callback /（可选）audit 消费协程。
 func (r *Runner) Start(ctx context.Context) {
-	r.wg.Add(2)
+	n := 2
+	if r.audit != nil {
+		n++
+	}
+	r.wg.Add(n)
 	go func() {
 		defer r.wg.Done()
 		topic := r.cfg.MQ.TopicMsgPush
@@ -87,6 +102,27 @@ func (r *Runner) Start(ctx context.Context) {
 			r.log.Error("callback consumer exited", "err", err)
 		}
 	}()
+	if r.audit != nil {
+		go func() {
+			defer r.wg.Done()
+			topic := r.cfg.MQ.TopicMsgAudit
+			if topic == "" {
+				topic = mq.TopicMsgAudit
+			}
+			group := r.cfg.Worker.GroupAudit
+			if group == "" {
+				group = "cg-audit"
+			}
+			consumer := r.cfg.Worker.ConsumerAudit
+			if consumer == "" {
+				consumer = "audit-1"
+			}
+			err := r.broker.Consume(ctx, topic, group, consumer, r.handleAudit)
+			if err != nil && ctx.Err() == nil {
+				r.log.Error("audit consumer exited", "err", err)
+			}
+		}()
+	}
 }
 
 // Wait 等待消费协程退出。
@@ -161,4 +197,11 @@ func (r *Runner) handleCallback(ctx context.Context, env mq.Envelope) error {
 		return fmt.Errorf("empty callback event")
 	}
 	return r.callback.DeliverAsyncEvent(ctx, env.SDKAppID, p.Event, p.Data)
+}
+
+func (r *Runner) handleAudit(ctx context.Context, env mq.Envelope) error {
+	if r.audit == nil {
+		return fmt.Errorf("audit handler not configured")
+	}
+	return r.audit.HandleAudit(ctx, env)
 }

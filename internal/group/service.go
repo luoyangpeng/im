@@ -109,6 +109,13 @@ type ConversationHook interface {
 	OnGroupRevoked(ctx context.Context, ev GroupRevokedEvent) error
 }
 
+// ModerationChecker 定义群发送前同步审核与落库后异步送审的最小接口（S11）。
+// CheckGroupSend 返回替换后的 content（无替换则为 nil）与业务错误码。
+type ModerationChecker interface {
+	CheckGroupSend(ctx context.Context, sdkAppID, fromID, groupID string, msgType int, content map[string]any) (map[string]any, int)
+	PublishGroupAudit(ctx context.Context, sdkAppID, msgID, fromID, groupID string, msgType int, content map[string]any) error
+}
+
 // DataStore 定义群服务依赖的最小存储接口，便于单测替换。
 type DataStore interface {
 	CreateGroup(ctx context.Context, g *Group, members []*Member) error
@@ -142,12 +149,13 @@ type DataStore interface {
 
 // Service 编排多类型群核心业务流程。
 type Service struct {
-	cfg     *config.Config
-	store   DataStore
-	pusher  Pusher
-	conv    ConversationHook
-	log     *slog.Logger
-	metrics *metrics.Counters
+	cfg        *config.Config
+	store      DataStore
+	pusher     Pusher
+	conv       ConversationHook
+	moderation ModerationChecker
+	log        *slog.Logger
+	metrics    *metrics.Counters
 }
 
 // New 创建群业务服务。
@@ -158,6 +166,11 @@ func New(cfg *config.Config, store DataStore, pusher Pusher, log *slog.Logger, m
 // SetConversationHook 注入会话联动钩子。
 func (s *Service) SetConversationHook(hook ConversationHook) {
 	s.conv = hook
+}
+
+// SetModerationChecker 注入内容审核钩子（S11；可为空）。
+func (s *Service) SetModerationChecker(m ModerationChecker) {
+	s.moderation = m
 }
 
 // Create 处理 group.create：按 type 创建群并可选附带初始成员。
@@ -806,6 +819,18 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		return nil, errcode.GroupMuted
 	}
 
+	// 同步内容审核（S11）
+	if s.moderation != nil {
+		replaced, code := s.moderation.CheckGroupSend(ctx, sdkAppID, fromID, req.GroupID, req.Type, req.Content)
+		if code != errcode.OK {
+			s.metrics.GroupSendFail.Add(1)
+			return nil, code
+		}
+		if replaced != nil {
+			req.Content = replaced
+		}
+	}
+
 	if idem, err := s.store.GetIdem(ctx, sdkAppID, req.GroupID, fromID, req.ClientMsgID); err != nil {
 		s.log.Error("group.send idem get failed", "sdk_app_id", sdkAppID, "group_id", req.GroupID, "err", err)
 		s.metrics.GroupSendFail.Add(1)
@@ -875,6 +900,12 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		memberIDs = []string{fromID}
 	}
 	s.fanoutMsg(ctx, sdkAppID, fromID, memberIDs, msg)
+	if s.moderation != nil {
+		if err := s.moderation.PublishGroupAudit(ctx, sdkAppID, msg.MsgID, fromID, req.GroupID, msg.MsgType, msg.Content); err != nil {
+			s.log.Warn("group audit mq publish failed",
+				"sdk_app_id", sdkAppID, "group_id", req.GroupID, "msg_id", msg.MsgID, "err", err)
+		}
+	}
 
 	if s.conv != nil {
 		if err := s.conv.OnGroupSent(ctx, GroupSentEvent{
@@ -1101,6 +1132,58 @@ func (s *Service) Revoke(ctx context.Context, sdkAppID, userID string, body json
 		}); err != nil {
 			s.log.Warn("group conversation hook on revoked failed", "sdk_app_id", sdkAppID, "msg_id", msg.MsgID, "err", err)
 		}
+	}
+	s.metrics.GroupRevokeOK.Add(1)
+	return map[string]any{
+		"msg_id": msg.MsgID, "msg_seq": msg.MsgSeq, "group_id": msg.GroupID, "revoked_at": now,
+	}, errcode.OK
+}
+
+// ForceRevoke 供 Admin / 审核 Worker 强制撤回群消息（不受发送方身份与时间窗限制）。
+func (s *Service) ForceRevoke(ctx context.Context, sdkAppID, msgID string) (any, int) {
+	if msgID == "" || strings.Contains(msgID, ":") {
+		return nil, errcode.GroupInvalidParam
+	}
+	msg, err := s.store.FindByMsgID(ctx, sdkAppID, msgID)
+	if err != nil {
+		s.log.Error("group force revoke find failed", "sdk_app_id", sdkAppID, "msg_id", msgID, "err", err)
+		return nil, errcode.Internal
+	}
+	if msg == nil {
+		return nil, errcode.GroupMsgNotFound
+	}
+	if msg.Status == statusRevoked && msg.RevokedAt != nil {
+		return map[string]any{
+			"msg_id": msg.MsgID, "msg_seq": msg.MsgSeq, "group_id": msg.GroupID,
+			"revoked_at": *msg.RevokedAt, "duplicate": true,
+		}, errcode.OK
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	affected, err := s.store.MarkRevoked(ctx, sdkAppID, msg.MsgID, now)
+	if err != nil {
+		s.log.Error("group force revoke update failed", "sdk_app_id", sdkAppID, "msg_id", msg.MsgID, "err", err)
+		return nil, errcode.Internal
+	}
+	if affected == 0 {
+		return map[string]any{
+			"msg_id": msg.MsgID, "msg_seq": msg.MsgSeq, "group_id": msg.GroupID,
+			"revoked_at": now, "duplicate": true,
+		}, errcode.OK
+	}
+	memberIDs, _ := s.store.ListMemberIDs(ctx, sdkAppID, msg.GroupID)
+	pushBody := map[string]any{
+		"msg_id": msg.MsgID, "msg_seq": msg.MsgSeq, "group_id": msg.GroupID,
+		"from_id": msg.FromID, "revoked_at": now,
+	}
+	for _, uid := range memberIDs {
+		s.pusher.PushToUser(sdkAppID, uid, "push.group.revoke", fmt.Sprintf("p_g_frev_%s", msg.MsgID), pushBody)
+	}
+	if s.conv != nil {
+		_ = s.conv.OnGroupRevoked(ctx, GroupRevokedEvent{
+			SDKAppID: sdkAppID, GroupID: msg.GroupID, FromID: msg.FromID,
+			MsgID: msg.MsgID, MsgSeq: msg.MsgSeq, MsgType: msg.MsgType,
+			Content: msg.Content, RevokedAt: now, MemberIDs: memberIDs,
+		})
 	}
 	s.metrics.GroupRevokeOK.Add(1)
 	return map[string]any{

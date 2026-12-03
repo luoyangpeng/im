@@ -49,6 +49,7 @@ const (
 	defaultDiscoveryTTL                   = 15 * time.Second
 	defaultDiscoveryHeartbeat             = 5 * time.Second
 	defaultGRPCDialTimeout                = 2 * time.Second
+	defaultModerationWordCacheTTL         = 30 * time.Second
 )
 
 // Config 为 IM 服务根配置结构，对应 configs/config.yaml。
@@ -66,6 +67,7 @@ type Config struct {
 	Callback     CallbackConfig     `yaml:"callback"`
 	Bridge       BridgeConfig       `yaml:"bridge"`
 	Presence     PresenceConfig     `yaml:"presence"`
+	Moderation   ModerationConfig   `yaml:"moderation"`
 	MQ           MQConfig           `yaml:"mq"`
 	Worker       WorkerConfig       `yaml:"worker"`
 	Log          LogConfig          `yaml:"log"`
@@ -198,16 +200,24 @@ type PresenceConfig struct {
 	TTL time.Duration `yaml:"ttl"` // Redis presence:* TTL，默认 30d，每次 set 刷新
 }
 
+// ModerationConfig 定义内容审核总开关与词库缓存参数（S11）。
+type ModerationConfig struct {
+	Enabled      bool          `yaml:"enabled"`        // 全局功能开关；关闭时跳过同步/异步审核
+	FailOpen     bool          `yaml:"fail_open"`      // 引擎/存储异常时是否放行发送，默认 true
+	WordCacheTTL time.Duration `yaml:"word_cache_ttl"` // 进程内敏感词缓存 TTL，默认 30s
+}
+
 // MQConfig 定义异步消息队列参数（S9c 默认 Redis Streams）。
 type MQConfig struct {
-	Enabled       bool          `yaml:"enabled"`        // 是否启用 MQ；关闭时回调回退进程内队列
-	Driver        string        `yaml:"driver"`         // redis_streams（预留 kafka）
-	Maxlen        int64         `yaml:"maxlen"`         // Stream 近似最大长度，默认 100000
-	ReadCount     int64         `yaml:"read_count"`     // 每次 XREADGROUP 条数，默认 16
-	Block         time.Duration `yaml:"block"`          // XREADGROUP 阻塞等待，默认 2s
-	RetryMax      int           `yaml:"retry_max"`      // 消费失败最大重试次数，默认 3
-	TopicMsgPush  string        `yaml:"topic_msg_push"` // 逻辑 topic，默认 im.msg.push
-	TopicCallback string        `yaml:"topic_callback"` // 逻辑 topic，默认 im.callback
+	Enabled       bool          `yaml:"enabled"`         // 是否启用 MQ；关闭时回调回退进程内队列
+	Driver        string        `yaml:"driver"`          // redis_streams（预留 kafka）
+	Maxlen        int64         `yaml:"maxlen"`          // Stream 近似最大长度，默认 100000
+	ReadCount     int64         `yaml:"read_count"`      // 每次 XREADGROUP 条数，默认 16
+	Block         time.Duration `yaml:"block"`           // XREADGROUP 阻塞等待，默认 2s
+	RetryMax      int           `yaml:"retry_max"`       // 消费失败最大重试次数，默认 3
+	TopicMsgPush  string        `yaml:"topic_msg_push"`  // 逻辑 topic，默认 im.msg.push
+	TopicCallback string        `yaml:"topic_callback"`  // 逻辑 topic，默认 im.callback
+	TopicMsgAudit string        `yaml:"topic_msg_audit"` // 逻辑 topic，默认 im.msg.audit
 }
 
 // WorkerConfig 定义后台 Worker 进程/协程参数。
@@ -215,8 +225,10 @@ type WorkerConfig struct {
 	Enabled          bool   `yaml:"enabled"`           // cmd/im 同进程是否启动消费协程；独立 cmd/worker 忽略此开关并强制消费
 	ConsumerPush     string `yaml:"consumer_push"`     // push 消费者名，默认 push-1
 	ConsumerCallback string `yaml:"consumer_callback"` // callback 消费者名，默认 callback-1
+	ConsumerAudit    string `yaml:"consumer_audit"`    // audit 消费者名，默认 audit-1
 	GroupPush        string `yaml:"group_push"`        // push 消费组，默认 cg-push
 	GroupCallback    string `yaml:"group_callback"`    // callback 消费组，默认 cg-callback
+	GroupAudit       string `yaml:"group_audit"`       // audit 消费组，默认 cg-audit
 }
 
 // LogConfig 定义日志输出配置。
@@ -326,6 +338,11 @@ func Default() *Config {
 		Presence: PresenceConfig{
 			TTL: defaultPresenceTTL,
 		},
+		Moderation: ModerationConfig{
+			Enabled:      true,
+			FailOpen:     true,
+			WordCacheTTL: defaultModerationWordCacheTTL,
+		},
 		MQ: MQConfig{
 			Enabled:       true,
 			Driver:        "redis_streams",
@@ -335,13 +352,16 @@ func Default() *Config {
 			RetryMax:      defaultMQRetryMax,
 			TopicMsgPush:  "im.msg.push",
 			TopicCallback: "im.callback",
+			TopicMsgAudit: "im.msg.audit",
 		},
 		Worker: WorkerConfig{
 			Enabled:          true,
 			ConsumerPush:     "push-1",
 			ConsumerCallback: "callback-1",
+			ConsumerAudit:    "audit-1",
 			GroupPush:        "cg-push",
 			GroupCallback:    "cg-callback",
+			GroupAudit:       "cg-audit",
 		},
 		Log: LogConfig{Level: "info"},
 	}
@@ -596,6 +616,9 @@ func (c *Config) Validate() error {
 	if c.Presence.TTL <= 0 {
 		c.Presence.TTL = defaultPresenceTTL
 	}
+	if c.Moderation.WordCacheTTL <= 0 {
+		c.Moderation.WordCacheTTL = defaultModerationWordCacheTTL
+	}
 	if c.MQ.Driver == "" {
 		c.MQ.Driver = "redis_streams"
 	}
@@ -620,17 +643,26 @@ func (c *Config) Validate() error {
 	if c.MQ.TopicCallback == "" {
 		c.MQ.TopicCallback = "im.callback"
 	}
+	if c.MQ.TopicMsgAudit == "" {
+		c.MQ.TopicMsgAudit = "im.msg.audit"
+	}
 	if c.Worker.ConsumerPush == "" {
 		c.Worker.ConsumerPush = "push-1"
 	}
 	if c.Worker.ConsumerCallback == "" {
 		c.Worker.ConsumerCallback = "callback-1"
 	}
+	if c.Worker.ConsumerAudit == "" {
+		c.Worker.ConsumerAudit = "audit-1"
+	}
 	if c.Worker.GroupPush == "" {
 		c.Worker.GroupPush = "cg-push"
 	}
 	if c.Worker.GroupCallback == "" {
 		c.Worker.GroupCallback = "cg-callback"
+	}
+	if c.Worker.GroupAudit == "" {
+		c.Worker.GroupAudit = "cg-audit"
 	}
 	if c.Heartbeat.ServerTimeout <= 0 {
 		c.Heartbeat.ServerTimeout = 90 * time.Second

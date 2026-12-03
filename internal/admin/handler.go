@@ -65,19 +65,27 @@ type PushDeviceAdmin interface {
 	DeleteDeviceByAdmin(ctx context.Context, sdkAppID, userID, deviceID string) (any, int)
 }
 
+// ModerationAdmin 定义 Admin 审核策略/词库/命中查询的最小接口（由 moderation 领域实现并注入）。
+type ModerationAdmin interface {
+	UpsertStrategyByAdmin(ctx context.Context, sdkAppID string, body json.RawMessage) (any, int)
+	UpsertWordsByAdmin(ctx context.Context, sdkAppID string, body json.RawMessage) (any, int)
+	ListHitsByAdmin(ctx context.Context, sdkAppID, fromID string, limit int) (any, int)
+}
+
 // Handler 提供 /v1/admin/* 的统一 HTTP 路由与 AdminSig 鉴权。
 type Handler struct {
-	cfg      *config.Config
-	store    AccountStore
-	auth     AuthInvalidator
-	kicker   UserKicker
-	c2cSvc   C2CAdmin
-	cbCfg    CallbackConfigurator
-	profiles ProfileAdmin
-	bridge   BridgeRouteAdmin
-	push     PushDeviceAdmin
-	log      *slog.Logger
-	metrics  *metrics.Counters
+	cfg        *config.Config
+	store      AccountStore
+	auth       AuthInvalidator
+	kicker     UserKicker
+	c2cSvc     C2CAdmin
+	cbCfg      CallbackConfigurator
+	profiles   ProfileAdmin
+	bridge     BridgeRouteAdmin
+	push       PushDeviceAdmin
+	moderation ModerationAdmin
+	log        *slog.Logger
+	metrics    *metrics.Counters
 }
 
 // NewHandler 创建 Admin REST 处理器。
@@ -116,6 +124,11 @@ func (h *Handler) SetBridgeRouteAdmin(b BridgeRouteAdmin) {
 // SetPushDeviceAdmin 注入推送设备管理处理器（S9b）。
 func (h *Handler) SetPushDeviceAdmin(p PushDeviceAdmin) {
 	h.push = p
+}
+
+// SetModerationAdmin 注入内容审核管理处理器（S11）。
+func (h *Handler) SetModerationAdmin(m ModerationAdmin) {
+	h.moderation = m
 }
 
 // ServeHTTP 统一执行 AdminSig 鉴权、Nonce 防重放后分发至各管理端点。
@@ -168,6 +181,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodDelete && strings.HasPrefix(relPath, "/push/devices/"):
 		deviceID := strings.TrimPrefix(relPath, "/push/devices/")
 		h.handleDeletePushDevice(w, r, sdkAppID, deviceID)
+	case r.Method == http.MethodPost && relPath == "/moderation/strategies":
+		h.handleUpsertModerationStrategy(w, r, sdkAppID, rawBody)
+	case r.Method == http.MethodPost && relPath == "/moderation/words":
+		h.handleUpsertModerationWords(w, r, sdkAppID, rawBody)
+	case r.Method == http.MethodGet && relPath == "/moderation/hits":
+		h.handleListModerationHits(w, r, sdkAppID)
 	default:
 		h.writeResp(w, http.StatusNotFound, errcode.AuthUnknownCommand, "unknown admin endpoint", nil)
 	}
@@ -627,6 +646,70 @@ func (h *Handler) handleDeletePushDevice(w http.ResponseWriter, r *http.Request,
 		case errcode.PushDeviceNotFound:
 			status = http.StatusNotFound
 		case errcode.Internal:
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleUpsertModerationStrategy(w http.ResponseWriter, r *http.Request, sdkAppID string, rawBody []byte) {
+	if h.moderation == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "moderation admin not configured", nil)
+		return
+	}
+	resp, code := h.moderation.UpsertStrategyByAdmin(r.Context(), sdkAppID, rawBody)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.Internal {
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleUpsertModerationWords(w http.ResponseWriter, r *http.Request, sdkAppID string, rawBody []byte) {
+	if h.moderation == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "moderation admin not configured", nil)
+		return
+	}
+	resp, code := h.moderation.UpsertWordsByAdmin(r.Context(), sdkAppID, rawBody)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.Internal {
+			status = http.StatusInternalServerError
+		}
+		h.writeResp(w, status, code, errcode.Message(code), nil)
+		return
+	}
+	h.metrics.AdminReqOK.Add(1)
+	h.writeResp(w, http.StatusOK, errcode.OK, "ok", resp)
+}
+
+func (h *Handler) handleListModerationHits(w http.ResponseWriter, r *http.Request, sdkAppID string) {
+	if h.moderation == nil {
+		h.writeResp(w, http.StatusNotImplemented, errcode.Internal, "moderation admin not configured", nil)
+		return
+	}
+	fromID := strings.TrimSpace(r.URL.Query().Get("from_id"))
+	limit := 50
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	resp, code := h.moderation.ListHitsByAdmin(r.Context(), sdkAppID, fromID, limit)
+	if code != errcode.OK {
+		h.metrics.AdminReqFail.Add(1)
+		status := http.StatusBadRequest
+		if code == errcode.Internal {
 			status = http.StatusInternalServerError
 		}
 		h.writeResp(w, status, code, errcode.Message(code), nil)

@@ -441,10 +441,13 @@ MySQL 表 `conversations`（S4）：
 
 索引：`unique(sdk_app_id)`。密钥密文由 KMS 加密后存储。
 
-### 3.17 moderation_strategies / moderation_words
+### 3.17 moderation_strategies / moderation_words / moderation_hits（S11 落地）
 
-- `moderation_strategies`：按 `sdk_app_id` 存储同步/异步审核策略、处置动作与 `fail_mode`（见 [07-moderation.md](./07-moderation.md)）；索引 `unique(sdk_app_id)`。
-- `moderation_words`：敏感词底表，含 `sdk_app_id`、`word`、`match_mode`（exact/fuzzy）、`label`、`action`、`version`、`enabled`；索引 `unique(sdk_app_id, word)`、`{sdk_app_id, version}`。
+表名：`im_moderation_strategies`、`im_moderation_words`、`im_moderation_hits`（迁移 `00009_create_moderation.sql`）。
+
+- `im_moderation_strategies`：按 `sdk_app_id` 存储 `sync_json` / `async_json` / `actions_json`、`fail_mode`（`open|closed`）、`enabled`；索引 `unique(sdk_app_id)`。未落库时运行时使用代码默认策略（文本同步词库 + 富媒体异步先发后审）。
+- `im_moderation_words`：敏感词底表，含 `word`、`match_mode`（`exact`/`fuzzy`）、`label`、`action`（`block`/`replace`）、`version`、`enabled`；索引 `unique(sdk_app_id, word)`、`idx_app_version`。词库变更时递增 Redis `mod:words_ver:{sdk_app_id}` 使进程内缓存失效。
+- `im_moderation_hits`：命中与处置记录，含 `msg_id`、`chat_type`、`from_id`、`target_id`、`scene`、`labels_json`、`action`、`operator`、`detail`；索引 `{sdk_app_id,msg_id}`、`{sdk_app_id,created_at}`、`{sdk_app_id,from_id,created_at}`。
 
 ### 3.18 audit_logs（管理操作审计日志）
 
@@ -492,8 +495,11 @@ MySQL 表 `conversations`（S4）：
 | `bridge:msgmap:{app}:{key}` | String | 双轨期腾讯 `MsgKey` 与自建 `msg_id` 双向映射（支持撤回透传） | 7d |
 | `mq:im.msg.push` | Stream | S9c Redis Streams：在线/离线推送任务（逻辑 topic `im.msg.push`） | 可配 MAXLEN |
 | `mq:im.callback` | Stream | S9c Redis Streams：异步第三方回调（逻辑 topic `im.callback`） | 可配 MAXLEN |
+| `mq:im.msg.audit` | Stream | S11 Redis Streams：异步内容审核（逻辑 topic `im.msg.audit`） | 可配 MAXLEN |
 | `mq:im.msg.push.dlq` | Stream | `im.msg.push` 死信 | 长期 |
 | `mq:im.callback.dlq` | Stream | `im.callback` 死信 | 长期 |
+| `mq:im.msg.audit.dlq` | Stream | `im.msg.audit` 死信 | 长期 |
+| `mod:words_ver:{app}` | String(Int) | 敏感词库版本号（变更递增，驱动进程内缓存失效） | 90d |
 | `discovery:conn:{node_id}` | String(JSON) | S9d Conn 节点租约：`{node_id,grpc_addr,region_id,updated_at}` | `discovery_ttl`（默认 15s，心跳续约） |
 | `discovery:conn:index` | Set | 已注册 Conn `node_id` 索引（Resolve 时清理僵尸成员） | 无（随成员删减） |
 
@@ -518,7 +524,7 @@ MySQL 表 `conversations`（S4）：
 ### 5.1 S9c 落地（Redis Streams MVP）
 
 - **驱动**：默认 `redis_streams`（复用现有 Redis；抽象 `Broker` 预留后续 Kafka/RocketMQ）
-- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback`
+- **物理键**：`mq:{topic}` / `mq:{topic}.dlq`；消费组 `cg-push` / `cg-callback` / `cg-audit`（S11）
 - **重试**：消费者失败后 `retry+1` 重新入队并指数退避；超过 `retry_max` 写入对应 DLQ
 - **`im.msg.push` payload 示例**：
 

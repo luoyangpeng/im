@@ -28,6 +28,7 @@ import (
 	"im/internal/gateway"
 	"im/internal/group"
 	"im/internal/media"
+	"im/internal/moderation"
 	"im/internal/mq"
 	applog "im/internal/pkg/log"
 	"im/internal/pkg/metrics"
@@ -144,13 +145,6 @@ func Run(cfg *config.Config, opt Options) error {
 	c2cSvc.SetBeforeSendHook(cbDispatcher)
 	c2cSvc.AddAfterSendHook(cbDispatcher)
 
-	var broker mq.Broker
-	if cfg.MQ.Enabled {
-		broker = mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
-		cbDispatcher.SetBroker(broker)
-		c2cSvc.SetMsgPushPublisher(&c2c.MQMsgPushPublisher{Broker: broker, Topic: cfg.MQ.TopicMsgPush})
-	}
-
 	profileStore := profile.NewStore(db)
 	profileSvc := profile.New(profileStore, onlinePusher, logger, counters)
 	profileSvc.SetEventNotifier(cbDispatcher)
@@ -166,10 +160,40 @@ func Run(cfg *config.Config, opt Options) error {
 	groupSvc := group.New(cfg, groupStore, onlinePusher, logger, counters)
 	groupSvc.SetConversationHook(convSvc)
 
+	modStore := moderation.NewStore(db, rdb)
+	modSvc := moderation.New(cfg, modStore, moderation.LocalAdapter{}, logger, counters)
+	modSvc.SetRevoker(moderation.FuncRevoker{
+		C2C: func(ctx context.Context, sdkAppID, msgID string) error {
+			_, code := c2cSvc.ForceRevoke(ctx, sdkAppID, msgID, "moderation")
+			if code != 0 {
+				return fmt.Errorf("c2c force revoke code=%d", code)
+			}
+			return nil
+		},
+		Group: func(ctx context.Context, sdkAppID, msgID string) error {
+			_, code := groupSvc.ForceRevoke(ctx, sdkAppID, msgID)
+			if code != 0 {
+				return fmt.Errorf("group force revoke code=%d", code)
+			}
+			return nil
+		},
+	})
+	c2cSvc.SetModerationChecker(modSvc)
+	groupSvc.SetModerationChecker(modSvc)
+
+	var broker mq.Broker
+	if cfg.MQ.Enabled {
+		broker = mq.NewRedisStreams(rdb, cfg.MQ, logger, counters)
+		cbDispatcher.SetBroker(broker)
+		c2cSvc.SetMsgPushPublisher(&c2c.MQMsgPushPublisher{Broker: broker, Topic: cfg.MQ.TopicMsgPush})
+		modSvc.SetBroker(broker)
+	}
+
 	adminStore := admin.NewStore(db, rdb)
 	adminHandler := admin.NewHandler(cfg, adminStore, authSvc, userKicker, c2cSvc, cbDispatcher, logger, counters)
 	adminHandler.SetProfileAdmin(profileSvc)
 	adminHandler.SetPushDeviceAdmin(pushSvc)
+	adminHandler.SetModerationAdmin(modSvc)
 
 	var txSender bridge.TencentSender
 	if cfg.Bridge.TencentSDKAppID != "" && cfg.Bridge.TencentSecretKey != "" {
@@ -281,8 +305,13 @@ func Run(cfg *config.Config, opt Options) error {
 	if workerEnabled {
 		var mqPusher worker.OnlinePusher = onlinePusher
 		workerRunner = worker.New(cfg, broker, mqPusher, pushSvc, cbDispatcher, logger, counters)
+		workerRunner.SetAuditHandler(modSvc)
 		workerRunner.Start(runCtx)
-		logger.Info("in-process worker started", "msg_push", cfg.MQ.TopicMsgPush, "callback", cfg.MQ.TopicCallback)
+		logger.Info("in-process worker started",
+			"msg_push", cfg.MQ.TopicMsgPush,
+			"callback", cfg.MQ.TopicCallback,
+			"msg_audit", cfg.MQ.TopicMsgAudit,
+		)
 	}
 
 	go func() {

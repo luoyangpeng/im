@@ -67,6 +67,11 @@ const (
 	PushInvalidParam    = 3011 // 推送设备 Token 参数非法
 	PushDeviceNotFound  = 3012 // 推送设备不存在
 
+	// 审核 5000–5099
+	ModerationBlocked      = 5001 // 同步敏感词/规则拦截，拒绝发送
+	ModerationInvalidParam = 5002 // 审核管理接口参数非法
+	ModerationNotFound     = 5003 // 审核词条或命中记录不存在
+
 	// 内部错误 9000–9099
 	Internal = 9000 // 服务端内部错误
 )
@@ -166,6 +171,12 @@ func Message(code int) string {
 		return "invalid push device param"
 	case PushDeviceNotFound:
 		return "push device not found"
+	case ModerationBlocked:
+		return "message blocked by moderation"
+	case ModerationInvalidParam:
+		return "invalid moderation param"
+	case ModerationNotFound:
+		return "moderation resource not found"
 	case Internal:
 		return "internal error"
 	default:

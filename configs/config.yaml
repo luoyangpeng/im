@@ -137,8 +137,16 @@ presence:
   # 自定义状态 Redis TTL（每次 presence.set 刷新；清空时删除键）
   ttl: 720h
 
+moderation:
+  # S11 内容审核总开关（关闭时跳过同步敏感词与异步送审）
+  enabled: true
+  # 引擎/存储异常时是否放行发送（高合规可改为 false）
+  fail_open: true
+  # 进程内敏感词缓存 TTL
+  word_cache_ttl: 30s
+
 mq:
-  # S9c：启用 Redis Streams 承接 im.msg.push / im.callback（关闭则回调回退进程内队列）
+  # S9c/S11：启用 Redis Streams 承接 im.msg.push / im.callback / im.msg.audit
   enabled: true
   driver: redis_streams
   maxlen: 100000
@@ -147,14 +155,17 @@ mq:
   retry_max: 3
   topic_msg_push: "im.msg.push"
   topic_callback: "im.callback"
+  topic_msg_audit: "im.msg.audit"
 
 worker:
   # cmd/im 同进程是否启动 MQ 消费协程（独立 cmd/worker 始终消费）
   enabled: true
   consumer_push: "push-1"
   consumer_callback: "callback-1"
+  consumer_audit: "audit-1"
   group_push: "cg-push"
   group_callback: "cg-callback"
+  group_audit: "cg-audit"
 
 log:
   # 日志级别：debug | info | warn | error（环境变量 IM_LOG_LEVEL 覆盖）

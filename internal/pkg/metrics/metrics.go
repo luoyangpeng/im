@@ -66,6 +66,11 @@ type Counters struct {
 	RoutePushDelivered   atomic.Int64 // RoutePush 成功入队连接数累计
 	RoutePushFail        atomic.Int64 // 远端 RoutePush 调用失败次数
 	RemoteKickOK         atomic.Int64 // 本机处理远端 Kick 成功次数
+	ModerationSyncBlock  atomic.Int64 // 同步敏感词拦截累计次数
+	ModerationSyncPass   atomic.Int64 // 同步审核放行累计次数
+	ModerationAsyncOK    atomic.Int64 // 异步审核通过累计次数
+	ModerationAsyncBlock atomic.Int64 // 异步审核违规处置累计次数
+	ModerationAsyncFail  atomic.Int64 // 异步审核失败累计次数
 }
 
 // Snapshot 返回当前各指标计数器的瞬时快照，键名统一使用 snake_case。
@@ -132,5 +137,10 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"route_push_delivered":   c.RoutePushDelivered.Load(),
 		"route_push_fail":        c.RoutePushFail.Load(),
 		"remote_kick_ok":         c.RemoteKickOK.Load(),
+		"moderation_sync_block":  c.ModerationSyncBlock.Load(),
+		"moderation_sync_pass":   c.ModerationSyncPass.Load(),
+		"moderation_async_ok":    c.ModerationAsyncOK.Load(),
+		"moderation_async_block": c.ModerationAsyncBlock.Load(),
+		"moderation_async_fail":  c.ModerationAsyncFail.Load(),
 	}
 }

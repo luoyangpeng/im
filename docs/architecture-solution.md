@@ -2840,9 +2840,9 @@ docs/architecture/
 | 项 | 内容 |
 | --- | --- |
 | 目录 | `internal/moderation`、`cmd/worker` |
-| 实现 | 同步敏感词；异步多媒体；违规撤回；管理词库 API |
-| 接口 | 发送路径嵌入；`/v1/admin/moderation/*`；MQ `im.msg.audit` |
-| 验收 | 命中词发送失败；异步违规消息被撤回并通知 |
+| 实现 | 同步敏感词（exact/fuzzy、block/replace）；异步多媒体（LocalAdapter + MQ `im.msg.audit`）；违规强制撤回；Admin 策略/词库/命中 API |
+| 接口 | 发送路径嵌入（C2C/Group）；`POST /v1/admin/moderation/strategies|words`、`GET /v1/admin/moderation/hits`；MQ `im.msg.audit` |
+| 验收 | 命中词返回 `5001`；富媒体 URL 含 `__audit_block__` 时异步撤回并下行 `push.*.revoke` |
 
 #### S12 音视频信令
 
@@ -2918,7 +2918,7 @@ docs/architecture/
 [ ] S8 关系链
 [x] S9 服务拆分 / Presence / 推送与回调 Worker
 [ ] S10 多群类型
-[ ] S11 审核
+[x] S11 审核（同步敏感词 / 异步多媒体撤回 / Admin 词库与命中）
 [ ] S12 音视频信令
 [ ] S13 管理后台 UI
 [ ] S14 Desk 人工

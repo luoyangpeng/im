@@ -50,7 +50,7 @@
 | 2400–2499 | Presence / 在线状态 |
 | 3000–3099 | 推送 / 设备 |
 | 4000–4099 | 音视频信令 |
-| 5000–5099 | 审核拒绝 / 处置中 |
+| 5000–5099 | 审核拒绝 / 处置中（`5001` 同步拦截；`5002` 管理参数非法；`5003` 资源不存在） |
 | 6000–6099 | 智能客服 Desk |
 | 9000–9099 | 内部错误 |
 
@@ -614,9 +614,19 @@ X-Admin-Sig: {hex_hmac_sha256}
 | --- | --- | --- |
 | GET | `/push/devices` | 查询设备 Token（Query：`user_id`；响应含 `devices` 列表，`token` 脱敏仅回末 4 位） |
 | DELETE | `/push/devices/{device_id}` | 解绑指定设备 Token（Query：`user_id` 必填；不存在返回 `3012`） |
-| POST | `/moderation/strategies` | 配置审核策略 |
-| POST | `/moderation/words` | 维护敏感词库 |
-| GET | `/moderation/hits` | 审核命中记录 |
+| POST | `/moderation/strategies` | 配置审核策略（body：`sync`/`async`/`actions`/`fail_mode`/`enabled`） |
+| POST | `/moderation/words` | 维护敏感词库（body：`op=upsert\|delete`，`words[{word,match_mode,label,action,enabled}]`） |
+| GET | `/moderation/hits` | 审核命中记录（Query：`from_id` 可选、`limit` 默认 50） |
+
+#### 审核错误码（5000–5099）
+
+| code | 说明 |
+| --- | --- |
+| 5001 | 同步敏感词/规则拦截，消息未落库 |
+| 5002 | 审核管理接口参数非法 |
+| 5003 | 审核词条等资源不存在 |
+
+发送路径顺序：业务校验 → **同步审核** → BeforeSendMsg → 落库 →（富媒体）投递 `im.msg.audit` → Worker 异步审，违规则强制撤回并下行 `push.*.revoke`。
 
 ### 4.5 应用配置
 

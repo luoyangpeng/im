@@ -82,6 +82,13 @@ type BeforeSendHook interface {
 	BeforeSendC2C(ctx context.Context, sdkAppID, fromID, toID string, msgType int, content map[string]any) (*BeforeSendDecision, error)
 }
 
+// ModerationChecker 定义发送前同步审核与落库后异步送审的最小接口（S11）。
+// CheckC2CSend 返回替换后的 content（无替换则为 nil）与业务错误码。
+type ModerationChecker interface {
+	CheckC2CSend(ctx context.Context, sdkAppID, fromID, toID string, msgType int, content map[string]any) (map[string]any, int)
+	PublishC2CAudit(ctx context.Context, sdkAppID, msgID, fromID, toID string, msgType int, content map[string]any) error
+}
+
 // AfterSendEvent 表示单聊消息落库成功后的异步事件（供 S7 回调与双轨桥接消费）。
 type AfterSendEvent struct {
 	SDKAppID     string
@@ -191,6 +198,7 @@ type Service struct {
 	conv          ConversationHook
 	relations     RelationChecker
 	beforeSend    BeforeSendHook
+	moderation    ModerationChecker
 	afterSendList []AfterSendHook
 	afterRevoke   []AfterRevokeHook
 	log           *slog.Logger
@@ -210,6 +218,11 @@ func (s *Service) SetConversationHook(hook ConversationHook) {
 // SetRelationChecker 注入黑名单检查器（由 cmd/im 在装配阶段调用；可为空）。
 func (s *Service) SetRelationChecker(checker RelationChecker) {
 	s.relations = checker
+}
+
+// SetModerationChecker 注入内容审核钩子（S11；可为空）。
+func (s *Service) SetModerationChecker(m ModerationChecker) {
+	s.moderation = m
 }
 
 // SetBeforeSendHook 注入发前同步回调钩子（由 cmd/im 在装配阶段调用；可为空）。
@@ -256,6 +269,7 @@ type SendResp struct {
 type SystemSendOptions struct {
 	SkipBlacklist      bool   // 是否跳过黑名单校验
 	SkipBeforeCallback bool   // 是否跳过 BeforeSendMsg 同步回调
+	SkipModeration     bool   // 是否跳过内容审核（同步+异步送审）
 	BridgeOrigin       string // 来源标识（如 "tencent"），用于发后桥接防环
 }
 
@@ -340,6 +354,18 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		if blocked {
 			s.metrics.C2CSendFail.Add(1)
 			return nil, errcode.C2CBlocked
+		}
+	}
+
+	// 2.55 同步内容审核（S11：业务校验后、发前回调前）
+	if !opts.SkipModeration && s.moderation != nil {
+		replaced, code := s.moderation.CheckC2CSend(ctx, sdkAppID, fromID, req.To, req.Type, req.Content)
+		if code != errcode.OK {
+			s.metrics.C2CSendFail.Add(1)
+			return nil, code
+		}
+		if replaced != nil {
+			req.Content = replaced
 		}
 	}
 
@@ -445,6 +471,12 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 		}
 		if err := s.msgPush.PublishMsgPush(ctx, sdkAppID, pushID, "push.c2c.msg", targets, pushBody); err != nil {
 			s.log.Warn("c2c msg push mq publish failed",
+				"sdk_app_id", sdkAppID, "from", fromID, "to", req.To, "msg_id", msg.MsgID, "err", err)
+		}
+	}
+	if !opts.SkipModeration && s.moderation != nil {
+		if err := s.moderation.PublishC2CAudit(ctx, sdkAppID, msg.MsgID, fromID, req.To, msg.MsgType, msg.Content); err != nil {
+			s.log.Warn("c2c audit mq publish failed",
 				"sdk_app_id", sdkAppID, "from", fromID, "to", req.To, "msg_id", msg.MsgID, "err", err)
 		}
 	}
