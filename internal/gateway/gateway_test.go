@@ -79,6 +79,10 @@ func (r *mockRouter) SetSession(_ context.Context, sdkAppID, userID, deviceID, c
 	return nil
 }
 
+func (r *mockRouter) TrackOnlinePlatform(_ context.Context, _, _ string, _ int64) error {
+	return nil
+}
+
 func (r *mockRouter) DelSessionIfConn(_ context.Context, sdkAppID, userID, deviceID, connID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

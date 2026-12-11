@@ -13,6 +13,9 @@ import (
 const (
 	onlineKeyFmt = "online:%s:%s"  // 在线路由键：online:{sdk_app_id}:{user_id}，Hash field=conn_id, val=JSON(OnlineRoute)
 	sessKeyFmt   = "sess:%s:%s:%s" // 登录会话键：sess:{sdk_app_id}:{user_id}:{device_id}，val=conn_id
+
+	onlinePFIdxKeyFmt = "online:pf:idx:%s" // 在线平台索引键：online:pf:idx:{sdk_app_id}（Set，成员为 platform）
+	onlinePFKeyFmt    = "online:pf:%s:%s"  // 在线平台计数键：online:pf:{sdk_app_id}:{platform}（String Int）
 )
 
 // delSessionIfConnScript 仅当当前设备会话值等于指定 conn_id 时删除该键，防止旧连接清理误删新连接会话。
@@ -166,6 +169,29 @@ func (s *RouteStore) ClearOnlineIfConn(ctx context.Context, sdkAppID, userID, co
 	key := fmt.Sprintf(onlineKeyFmt, sdkAppID, userID)
 	if err := s.rdb.HDel(ctx, key, connID).Err(); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("clear online route: %w", err)
+	}
+	return nil
+}
+
+// TrackOnlinePlatform 维护在线平台计数（登录 +1 / 连接关闭 -1），供管理后台平台分布统计。
+// 计数为近似值：进程异常退出可能产生少量漂移；计数归零时删除键。
+func (s *RouteStore) TrackOnlinePlatform(ctx context.Context, sdkAppID, platform string, delta int64) error {
+	if platform == "" || delta == 0 {
+		return nil
+	}
+	idxKey := fmt.Sprintf(onlinePFIdxKeyFmt, sdkAppID)
+	key := fmt.Sprintf(onlinePFKeyFmt, sdkAppID, platform)
+	pipe := s.rdb.Pipeline()
+	pipe.SAdd(ctx, idxKey, platform)
+	incr := pipe.IncrBy(ctx, key, delta)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("track online platform: %w", err)
+	}
+	if incr.Val() <= 0 {
+		// 计数归零（或异常为负）时删除键，避免平台分布出现脏数据。
+		if err := s.rdb.Del(ctx, key).Err(); err != nil {
+			return fmt.Errorf("del empty platform counter: %w", err)
+		}
 	}
 	return nil
 }

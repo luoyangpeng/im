@@ -515,21 +515,25 @@ MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。
 - `im_moderation_words`：敏感词底表，含 `word`、`match_mode`（`exact`/`fuzzy`）、`label`、`action`（`block`/`replace`）、`version`、`enabled`；索引 `unique(sdk_app_id, word)`、`idx_app_version`。词库变更时递增 Redis `mod:words_ver:{sdk_app_id}` 使进程内缓存失效。
 - `im_moderation_hits`：命中与处置记录，含 `msg_id`、`chat_type`、`from_id`、`target_id`、`scene`、`labels_json`、`action`、`operator`、`detail`；索引 `{sdk_app_id,msg_id}`、`{sdk_app_id,created_at}`、`{sdk_app_id,from_id,created_at}`。
 
-### 3.18 audit_logs（管理操作审计日志）
+### 3.18 admin_audit_logs（管理操作审计日志，物理表 `im_admin_audit_logs`，S17 落地）
 
-```json
-{
-  "sdk_app_id": "10001",
-  "operator": "admin@corp.com",
-  "action": "message.revoke",
-  "target": { "msg_id": "m_..." },
-  "ip": "x.x.x.x",
-  "result": "ok|failed",
-  "created_at": "ISODate"
-}
-```
+表名：`im_admin_audit_logs`（迁移 `00015_create_admin_audit_logs.sql`）。记录 `/v1/admin`、`/v1/desk` 全部写方法（POST/PUT/DELETE）的操作审计，响应完成后异步写入，失败仅记日志不影响请求路径。
 
-索引：`{sdk_app_id, created_at: -1}`、`{sdk_app_id, operator, created_at: -1}`；禁止管理端删除。
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | BIGINT UNSIGNED AUTO_INCREMENT | 主键 |
+| `sdk_app_id` | VARCHAR(64) | 租户应用 ID |
+| `domain` | VARCHAR(16) | 接口域：`admin` / `desk` |
+| `operator` | VARCHAR(64) | 操作人（`X-Admin-User`；系统任务记 `sys`） |
+| `action` | VARCHAR(64) | 动作标识，如 `message.revoke`、`account.invalidate` |
+| `target` | VARCHAR(256) | 操作目标（用户/群/消息/任务 ID 等，可空） |
+| `detail` | VARCHAR(512) | 操作摘要（脱敏，不记录消息正文与密钥） |
+| `ip` | VARCHAR(64) | 来源 IP（取 `X-Forwarded-For` 首跳，回退 `RemoteAddr`） |
+| `result` | VARCHAR(16) | 结果：`ok` / `failed` |
+| `latency_ms` | INT UNSIGNED | 请求处理耗时（毫秒） |
+| `created_at` | DATETIME(6) | 创建时间（UTC） |
+
+索引：`uniq` 无；`idx_app_created (sdk_app_id, created_at)`、`idx_app_operator_created (sdk_app_id, operator, created_at)`；禁止管理端删除；保留 180 天（清理任务后续）。
 
 ---
 
@@ -574,6 +578,8 @@ MVP 用标题/关键词匹配答复；向量片段存外部向量库留后续。
 | `mod:words_ver:{app}` | String(Int) | 敏感词库版本号（变更递增，驱动进程内缓存失效） | 90d |
 | `discovery:conn:{node_id}` | String(JSON) | S9d Conn 节点租约：`{node_id,grpc_addr,region_id,updated_at}` | `discovery_ttl`（默认 15s，心跳续约） |
 | `discovery:conn:index` | Set | 已注册 Conn `node_id` 索引（Resolve 时清理僵尸成员） | 无（随成员删减） |
+| `online:pf:{app}:{platform}` | String(Int) | S17 在线平台计数（网关登录 +1 / 登出与连接关闭 -1；平台取连接 `platform` 字段小写） | 长期（计数归零时删除） |
+| `node:{node_id}` | String(JSON) | S17 进程自上报：`{node_id,role,region_id,mem_bytes,goroutines,connections,started_at,updated_at}`（im/conn/worker 均上报） | 15s（周期心跳续约，过期视为下线） |
 
 ---
 

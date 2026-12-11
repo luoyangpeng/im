@@ -137,6 +137,46 @@ LIMIT 10000`, sdkAppID)
 	return out, nil
 }
 
+// ListWords 按 word 升序游标分页列出租户词库（含禁用词，供管理后台回显）。
+func (s *Store) ListWords(ctx context.Context, sdkAppID, afterWord string, limit int) ([]Word, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, sdk_app_id, word, match_mode, label, action, version, enabled, created_at, updated_at
+FROM im_moderation_words
+WHERE sdk_app_id = ? AND word > ?
+ORDER BY word ASC
+LIMIT ?`, sdkAppID, afterWord, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list words page: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]Word, 0, limit)
+	for rows.Next() {
+		var (
+			w       Word
+			enabled int
+		)
+		if err := rows.Scan(
+			&w.ID, &w.SDKAppID, &w.Word, &w.MatchMode, &w.Label, &w.Action,
+			&w.Version, &enabled, &w.CreatedAt, &w.UpdatedAt,
+		); err != nil {
+			return nil, false, fmt.Errorf("scan word: %w", err)
+		}
+		w.Enabled = enabled == 1
+		w.CreatedAt = w.CreatedAt.UTC()
+		w.UpdatedAt = w.UpdatedAt.UTC()
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("list words page rows: %w", err)
+	}
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	return out, hasMore, nil
+}
+
 // UpsertWord 新增或更新敏感词；version 自动递增。
 func (s *Store) UpsertWord(ctx context.Context, w *Word) error {
 	now := time.Now().UTC()

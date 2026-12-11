@@ -757,6 +757,38 @@ Base：`/v1/desk`（鉴权同 Admin REST：AdminSig + Nonce）
 | GET/POST | `/tickets` | 工单查询与流转（后续） |
 | GET | `/stats` | 接通率、首响、满意度等（后续） |
 
+### 4.7 管理后台运维扩展（S17）
+
+Base：`/v1/admin`（鉴权同前：AdminSig + Nonce）。为新版管理控制台（Nebula UI 1:1）提供列表/统计/审计数据面。
+
+| Method | Path | 说明 |
+| --- | --- | --- |
+| GET | `/accounts` | 账号列表（Query：`q` 前缀/子串搜索、`cursor`、`limit`；响应 `accounts[]`、`next_cursor`、`has_more`） |
+| GET | `/presence` | 批量在线状态（Query：`user_ids` 逗号分隔，≤100；响应 `online: {user_id: true|false}`） |
+| GET | `/audit-logs` | 管理操作审计日志（Query：`operator`、`action`、`cursor`、`limit`；游标分页） |
+| GET | `/dashboard/summary` | 概览统计卡：在线数、今日消息量（c2c+群）、今日新增账号、今日活跃群、待处置审核 |
+| GET | `/dashboard/trend` | 近 N 天按日趋势（Query：`days=7\|30`，默认 7；按日 `c2c`/`group`/`new_users`） |
+| GET | `/dashboard/platforms` | 在线平台分布（Redis `online:pf:{app}:{platform}` 计数，网关登录/连接关闭维护） |
+| GET | `/dashboard/events` | 实时动态（最近审计日志与审核命中聚合成事件流） |
+| GET | `/calls` | 音视频通话记录（Query：`type=audio\|video`、`q`（call_id/主被叫）、`cursor`、`limit`；基于 `im_av_calls`） |
+| GET | `/calls/stats` | 通话统计：今日通话数、接通率、平均时长（秒）、异常中断数（Query：`days` 默认 1） |
+| GET | `/moderation/strategies` | 回读当前审核策略（未落库返回运行默认值） |
+| GET | `/moderation/words` | 敏感词列表（Query：`cursor`、`limit`） |
+| GET | `/push/campaigns` | 运营推送任务列表（Query：`cursor`、`limit`） |
+| GET | `/push/tags/stats` | 运营标签人数统计（响应 `tags[]`：`name`/`count`） |
+| GET | `/bridge/routes` | 灰度路由列表与迁移进度（Query：`cursor`、`limit`；响应含 `self_count`/`total`） |
+| GET | `/nodes` | 集群节点自上报列表（进程角色/区域/runtime 内存/协程/连接数/uptime；Redis `node:{node_id}` TTL 续约） |
+| GET | `/keys` | AdminSig 密钥脱敏列表（`key_id`/指纹/最近使用；来自 `admin.secrets` 配置，不含明文） |
+
+审计写入约定：所有 `/v1/admin`、`/v1/desk` 的写方法（POST/PUT/DELETE）在响应完成后**异步**落 `im_admin_audit_logs`（字段：`operator`/`action`/`target`/`detail`/`ip`/`result`/`latency_ms`/`created_at` UTC）；审计写入失败仅记日志，不影响请求路径；审计接口本身与读方法不落审计。
+
+错误码（7000–7099，管理后台运维）：
+
+| code | 说明 |
+| --- | --- |
+| 7001 | 管理运维接口参数非法 |
+| 7002 | 管理运维目标资源不存在 |
+
 ---
 
 ## 5. 第三方回调约定

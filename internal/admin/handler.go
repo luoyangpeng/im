@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"im/internal/audit"
 	"im/internal/c2c"
 	"im/internal/callback"
 	"im/internal/config"
@@ -57,6 +58,7 @@ type ProfileAdmin interface {
 type BridgeRouteAdmin interface {
 	UpdateRoutes(ctx context.Context, sdkAppID string, add, remove []string) error
 	IsSelfHosted(ctx context.Context, sdkAppID, userID string) (bool, error)
+	ListSelfRoutes(ctx context.Context, sdkAppID string) ([]string, error)
 }
 
 // PushDeviceAdmin 定义 Admin 查询/解绑推送设备 Token 的最小接口（由 push 领域实现并注入）。
@@ -70,6 +72,8 @@ type ModerationAdmin interface {
 	UpsertStrategyByAdmin(ctx context.Context, sdkAppID string, body json.RawMessage) (any, int)
 	UpsertWordsByAdmin(ctx context.Context, sdkAppID string, body json.RawMessage) (any, int)
 	ListHitsByAdmin(ctx context.Context, sdkAppID, fromID string, limit int) (any, int)
+	GetStrategyByAdmin(ctx context.Context, sdkAppID string) (any, int)
+	ListWordsByAdmin(ctx context.Context, sdkAppID, afterWord string, limit int) (any, int)
 }
 
 // CampaignAdmin 定义 Admin 运营推送与用户标签的最小接口（由 push 领域实现并注入）。
@@ -78,6 +82,8 @@ type CampaignAdmin interface {
 	GetUserTagsByAdmin(ctx context.Context, sdkAppID, userID string) (any, int)
 	CreateCampaignByAdmin(ctx context.Context, sdkAppID, adminUser string, body json.RawMessage) (any, int)
 	GetCampaignByAdmin(ctx context.Context, sdkAppID, campaignID string) (any, int)
+	ListCampaignsByAdmin(ctx context.Context, sdkAppID string, afterID int64, limit int) (any, int)
+	TagStatsByAdmin(ctx context.Context, sdkAppID string) (any, int)
 }
 
 // Handler 提供 /v1/admin/* 的统一 HTTP 路由与 AdminSig 鉴权。
@@ -95,6 +101,10 @@ type Handler struct {
 	campaign   CampaignAdmin
 	groups     GroupAdmin
 	appCfg     AppConfigAdmin
+	ops        *OpsStore
+	presence   PresenceReader
+	auditRec   *audit.Recorder
+	auditStore *audit.Store
 	log        *slog.Logger
 	metrics    *metrics.Counters
 }
@@ -165,6 +175,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	relPath := strings.TrimPrefix(r.URL.Path, "/v1/admin")
+
+	// S17 审计：写方法在响应完成后异步落审计日志（记录状态码与耗时，不阻塞请求路径）。
+	start := time.Now()
+	aw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+	action := auditActionFor(r.Method, relPath)
+	defer func() {
+		if action == "" || h.auditRec == nil {
+			return
+		}
+		result := audit.ResultOK
+		if aw.status >= 400 {
+			result = audit.ResultFailed
+		}
+		h.auditRec.Record(audit.Entry{
+			SDKAppID:  sdkAppID,
+			Domain:    audit.DomainAdmin,
+			Operator:  strings.TrimSpace(r.Header.Get("X-Admin-User")),
+			Action:    action,
+			Target:    auditTargetFor(relPath, rawBody),
+			IP:        audit.ClientIP(r),
+			Result:    result,
+			LatencyMS: time.Since(start).Milliseconds(),
+		})
+	}()
+	w = aw
+
 	switch {
 	case r.Method == http.MethodPost && relPath == "/accounts/import":
 		h.handleImportAccounts(w, r, sdkAppID, rawBody)
@@ -253,9 +289,54 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleUpsertModerationWords(w, r, sdkAppID, rawBody)
 	case r.Method == http.MethodGet && relPath == "/moderation/hits":
 		h.handleListModerationHits(w, r, sdkAppID)
+	// S17 运维数据面
+	case r.Method == http.MethodGet && relPath == "/accounts":
+		h.handleListAccounts(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/presence":
+		h.handlePresence(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/audit-logs":
+		h.handleListAuditLogs(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/dashboard/summary":
+		h.handleDashboardSummary(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/dashboard/trend":
+		h.handleDashboardTrend(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/dashboard/platforms":
+		h.handleDashboardPlatforms(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/dashboard/events":
+		h.handleDashboardEvents(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/calls":
+		h.handleListCalls(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/calls/stats":
+		h.handleCallStats(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/moderation/strategies":
+		h.handleGetModerationStrategy(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/moderation/words":
+		h.handleListModerationWords(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/push/campaigns":
+		h.handleListCampaigns(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/push/tags/stats":
+		h.handleTagStats(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/bridge/routes":
+		h.handleListBridgeRoutes(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/nodes":
+		h.handleListNodes(w, r, sdkAppID)
+	case r.Method == http.MethodGet && relPath == "/keys":
+		h.handleListKeys(w, r, sdkAppID)
 	default:
 		h.writeResp(w, http.StatusNotFound, errcode.AuthUnknownCommand, "unknown admin endpoint", nil)
 	}
+}
+
+// statusCaptureWriter 包装 ResponseWriter 以捕获最终状态码（供审计结果判定）。
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+// WriteHeader 记录状态码后透传。
+func (w *statusCaptureWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
 }
 
 func (h *Handler) authenticate(ctx context.Context, w http.ResponseWriter, r *http.Request, rawBody []byte) (string, bool) {
@@ -619,9 +700,17 @@ func (h *Handler) handleSetCallback(w http.ResponseWriter, sdkAppID, pathAppID s
 		timeout = time.Duration(req.TimeoutMS) * time.Millisecond
 	}
 	if h.cbCfg != nil {
+		// 管理端回读的 secret 为脱敏值（****后缀），约定提交空 secret 表示保留现值，
+		// 避免脱敏回读-保存回路把真实密钥覆盖掉。
+		secret := req.Secret
+		if secret == "" {
+			if reader, ok := h.cbCfg.(CallbackReader); ok {
+				secret = reader.GetAppConfig(sdkAppID).Secret
+			}
+		}
 		h.cbCfg.SetAppConfig(sdkAppID, callback.AppCallbackConfig{
 			URL:      strings.TrimSpace(req.URL),
-			Secret:   req.Secret,
+			Secret:   secret,
 			KeyID:    strings.TrimSpace(req.KeyID),
 			Events:   req.Events,
 			Timeout:  timeout,

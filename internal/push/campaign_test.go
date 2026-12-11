@@ -3,6 +3,8 @@ package push
 import (
 	"context"
 	"encoding/json"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -88,6 +90,44 @@ func (m *memCampaignStore) CreateCampaign(_ context.Context, c *Campaign) error 
 	cp.BodyJSON = append(json.RawMessage(nil), c.BodyJSON...)
 	m.campaigns[c.SDKAppID+":"+c.CampaignID] = &cp
 	return nil
+}
+
+func (m *memCampaignStore) ListCampaigns(_ context.Context, sdkAppID string, afterID int64, limit int) ([]*Campaign, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*Campaign, 0)
+	for key, c := range m.campaigns {
+		if strings.HasPrefix(key, sdkAppID+":") && (afterID <= 0 || c.ID < afterID) {
+			cp := *c
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	return out, hasMore, nil
+}
+
+func (m *memCampaignStore) TagStats(_ context.Context, sdkAppID string, _ int) ([]TagStat, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := map[string]int64{}
+	for key, set := range m.tags {
+		if !strings.HasPrefix(key, sdkAppID+":") {
+			continue
+		}
+		for tag := range set {
+			counts[tag]++
+		}
+	}
+	out := make([]TagStat, 0, len(counts))
+	for tag, n := range counts {
+		out = append(out, TagStat{Tag: tag, Count: n})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	return out, nil
 }
 
 func (m *memCampaignStore) GetCampaign(_ context.Context, sdkAppID, campaignID string) (*Campaign, error) {

@@ -1,12 +1,26 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>IM 管理后台</title>
+    <title>Nebula IM · 管理控制台</title>
+    <script>
+      // 首刷前恢复持久化主题，避免暗色主题闪白
+      (function () {
+        try {
+          var t = localStorage.getItem("im-admin-theme");
+          document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>
+    <div id="drawer-root"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -14,3 +14,4 @@ demo/miniprogram/vendor/
 oh_modules/
 .hvigor/
 demo/harmony/**/build/
+configs/config.local.yaml

@@ -23,6 +23,7 @@ type DataStore interface {
 	GetStrategy(ctx context.Context, sdkAppID string) (*Strategy, error)
 	UpsertStrategy(ctx context.Context, st *Strategy) error
 	ListEnabledWords(ctx context.Context, sdkAppID string) ([]Word, error)
+	ListWords(ctx context.Context, sdkAppID, afterWord string, limit int) ([]Word, bool, error)
 	UpsertWord(ctx context.Context, w *Word) error
 	DeleteWord(ctx context.Context, sdkAppID, word string) (bool, error)
 	InsertHit(ctx context.Context, h *Hit) error
@@ -567,6 +568,50 @@ func (s *Service) UpsertWordsByAdmin(ctx context.Context, sdkAppID string, body 
 	delete(s.wordCache, sdkAppID)
 	s.mu.Unlock()
 	return map[string]any{"affected": affected, "op": req.Op}, errcode.OK
+}
+
+// GetStrategyByAdmin 回读租户当前审核策略（未落库时返回运行默认策略）。
+func (s *Service) GetStrategyByAdmin(ctx context.Context, sdkAppID string) (any, int) {
+	st, err := s.resolveStrategy(ctx, sdkAppID)
+	if err != nil {
+		s.log.Error("moderation admin get strategy failed", "sdk_app_id", sdkAppID, "err", err)
+		return nil, errcode.Internal
+	}
+	return map[string]any{
+		"sdk_app_id": sdkAppID,
+		"sync":       st.Sync,
+		"async":      st.Async,
+		"actions":    st.Actions,
+		"fail_mode":  st.FailMode,
+		"enabled":    st.Enabled,
+		"updated_at": st.UpdatedAt,
+	}, errcode.OK
+}
+
+// ListWordsByAdmin 按 word 升序游标分页列出敏感词库（含禁用词）。
+func (s *Service) ListWordsByAdmin(ctx context.Context, sdkAppID, afterWord string, limit int) (any, int) {
+	words, hasMore, err := s.store.ListWords(ctx, sdkAppID, afterWord, limit)
+	if err != nil {
+		s.log.Error("moderation admin list words failed", "sdk_app_id", sdkAppID, "err", err)
+		return nil, errcode.Internal
+	}
+	items := make([]map[string]any, 0, len(words))
+	for _, w := range words {
+		items = append(items, map[string]any{
+			"word":       w.Word,
+			"match_mode": w.MatchMode,
+			"label":      w.Label,
+			"action":     w.Action,
+			"enabled":    w.Enabled,
+			"version":    w.Version,
+			"updated_at": w.UpdatedAt,
+		})
+	}
+	resp := map[string]any{"words": items, "has_more": hasMore}
+	if hasMore && len(words) > 0 {
+		resp["next_cursor"] = words[len(words)-1].Word
+	}
+	return resp, errcode.OK
 }
 
 // ListHitsByAdmin 查询命中记录。

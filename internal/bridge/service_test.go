@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,6 +50,22 @@ func (m *memBridgeStore) IsSelfHosted(_ context.Context, sdkAppID, userID string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.routes[sdkAppID+":"+userID], nil
+}
+
+func (m *memBridgeStore) ListSelfRoutes(_ context.Context, sdkAppID string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0)
+	for key, ok := range m.routes {
+		if !ok {
+			continue
+		}
+		parts := strings.SplitN(key, ":", 2)
+		if len(parts) == 2 && parts[0] == sdkAppID {
+			out = append(out, parts[1])
+		}
+	}
+	return out, nil
 }
 
 func (m *memBridgeStore) SaveMsgMapping(_ context.Context, sdkAppID, txMsgKey, selfMsgID string, _ time.Duration) error {

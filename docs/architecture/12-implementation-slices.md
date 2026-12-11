@@ -78,9 +78,10 @@ docs/architecture/
 | S14 | Desk 人工 MVP | Phase 3（可提前） | S2、S4、S7 |
 | S15 | Desk Bot | Phase 3 | S14 |
 | S16 | 多机房 / 运营推送 | Phase 3 | S9 |
-| S17 | 五端快速跑通 Demo | Phase 3 | S1–S8、S12、五端 SDK |
+| S17 | 管理后台二期（Nebula UI 1:1 + 运维数据面） | Phase 3 | S7、S11、S12、S14、S16 |
+| S18 | 五端快速跑通 Demo | Phase 3 | S1–S8、S12、五端 SDK |
 
-可并行：S5 ∥ S6 ∥ S7（均依赖 S2）；S11 ∥ S12（依赖稳定消息通道）；S13 与 S14 可分人。
+可并行：S5 ∥ S6 ∥ S7（均依赖 S2）；S11 ∥ S12（依赖稳定消息通道）；S13 与 S14 可分人；S17 ∥ S18。
 
 ---
 
@@ -254,7 +255,18 @@ docs/architecture/
 | 验收 | 打标后标签推送达目标用户；全员任务分批完成；运营消费与 `im.msg.push` 隔离；客户端可拉取多区域接入地址 |
 | 子进度 | **S16 服务端 MVP 已完成**：标签/任务表 + Admin API + Worker 分批扇出 + 接入地址发现 + 演练 runbook；跨机房数据热备实操与厂商离线通道留后续 |
 
-### S17 五端快速跑通 Demo
+### S17 管理后台二期（Nebula UI 1:1 + 运维数据面）
+
+| 项 | 内容 |
+| --- | --- |
+| 目录 | `web/admin`（Vue3 + TS + Vite，移除 Element Plus，移植 Nebula 设计系统）；`internal/admin`（运维读接口 + 审计）；`migrations/00015` |
+| 实现 | ① 设计系统（base/components/pages CSS、SVG 图标、SVG 图表、抽屉/弹窗/Toast）1:1 移植为 Vue 组件；② 10 页控制台：数据概览/用户/消息/群组/内容审核/音视频通话/客服中心/推送运营/应用配置/系统管理；③ 后端补口：账号列表、批量在线、审计日志（写操作异步落库）、仪表盘 summary/trend/platforms/events、通话记录与统计、审核策略与词库回读、Campaign 列表、标签统计、灰度路由列表、节点自上报、密钥脱敏列表 |
+| 接口 | 见 [04-protocol-api.md](./04-protocol-api.md) 4.7 节（`GET /v1/admin/accounts`、`/presence`、`/audit-logs`、`/dashboard/*`、`/calls*`、`/moderation/strategies|words`、`/push/campaigns`、`/push/tags/stats`、`/bridge/routes`、`/nodes`、`/keys`） |
+| 数据 | `im_admin_audit_logs`（迁移 `00015`）；Redis `online:pf:*`、`node:*` |
+| 验收 | 控制台 10 页全部打开且使用真实接口数据（无后端能力的局部区块占位）；写操作落审计可查询；概览统计与通话记录与库内数据一致；`gofmt`/`go vet`/`go test -race` 通过 |
+| 子进度 | **S17 已完成**：Nebula UI 设计系统与 10 页控制台 1:1 移植并全部接入真实接口（无后端能力的局部区块静态占位）；运维读接口 + 写操作审计落库 + 节点自上报上线；`pnpm build`、`gofmt`/`go vet`/`go test` 全绿 |
+
+### S18 五端快速跑通 Demo
 
 | 项 | 内容 |
 | --- | --- |
@@ -262,6 +274,7 @@ docs/architecture/
 | 实现 | 对标腾讯云 IM Demo 的五端体验 App（登录/会话未读/单聊文本+图片+漫游+撤回+已读/通讯录好友/音视频通话信令 UI）；SDK 补齐 `av.*` 五个方法与 `push.av.*` 事件分发；五端内置 `GenerateTestUserSig` 本地测试签发；`sdks/android/build.gradle.kts`、`sdks/ios/Package.swift` 与 `sdks/harmony` HAR 模块构建描述 |
 | 接口 | 复用既有协议，不新增服务端接口 |
 | 验收 | Web 双窗口互发文本/图片/好友申请/音视频信令全流程；小程序/模拟器/Android/iOS/HarmonyOS 工程可编译打开并按各自 README 跑通登录与单聊 |
+| 子进度 | **S18 已完成**：五端 Demo + SDK `av.*` / `GenerateTestUserSig`；群聊 UI / 真实 RTC 媒体留后续 |
 
 ---
 
@@ -276,9 +289,9 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S13 管理后台企业级一期（Vue3+Element Plus + 群组/应用配置 Admin）→ S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现 → S17 五端快速跑通 Demo（Web/小程序/Android/iOS/HarmonyOS + SDK `av.*` 与 `GenerateTestUserSig`）。下一优先可增强 S13（RBAC/BFF/统计）、Desk 坐席 Web、或 S16 跨机房热备实操与离线厂商通道。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S13 管理后台企业级一期（Vue3+Element Plus + 群组/应用配置 Admin）→ S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现 → S17 管理后台二期（Nebula UI 1:1 + 运维数据面）→ S18 五端快速跑通 Demo（Web/小程序/Android/iOS/HarmonyOS + SDK `av.*` 与 `GenerateTestUserSig`）。下一优先可增强 Desk 坐席 Web、S16 跨机房热备实操与离线厂商通道，或补齐 S17 静态占位能力。**
 
-完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、企业级管理后台（账号/消息/群组/应用配置/审核/推送）、智能客服 Bot+人工进线/排队/坐席代发、全员/标签运营推送（独立 topic）、多区域接入地址发现、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
+完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、企业级管理后台（Nebula 十页控制台 + 审计/仪表盘/通话记录等运维数据面）、智能客服 Bot+人工进线/排队/坐席代发、全员/标签运营推送（独立 topic）、多区域接入地址发现、多副本跨节点推送/互踢、五端快速跑通 Demo、服务端管理与回调以及灰度双轨平滑切换能力。
 
 ## 6. 验收总表（可复制到 Issue）
 
@@ -300,5 +313,6 @@ docs/architecture/
 [x] S14 Desk 人工（会话状态机 / 技能组排队 / 坐席 REST 回复走 C2C；Bot/工单后续）
 [x] S15 Desk Bot（欢迎语 / FAQ / 知识库关键词 / 转人工规则 / im.desk.bot；RAG/LLM 后续）
 [x] S16 多机房 / 运营推送（标签与全员 Campaign + im.push.campaign + 接入地址发现；跨机房热备实操后续）
-[x] S17 五端快速跑通 Demo（demo/ 五端五页对标腾讯云 Demo；SDK av.* + GenerateTestUserSig；群聊 UI/真实 RTC 媒体后续）
+[x] S17 管理后台二期（Nebula UI 1:1 十页控制台 + 审计/仪表盘/通话记录等运维数据面）
+[x] S18 五端快速跑通 Demo（demo/ 五端五页对标腾讯云 Demo；SDK av.* + GenerateTestUserSig；群聊 UI/真实 RTC 媒体后续）
 ```

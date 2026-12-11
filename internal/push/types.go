@@ -44,6 +44,7 @@ func (c TagCondition) Empty() bool {
 
 // Campaign 表示一条运营推送任务。
 type Campaign struct {
+	ID           int64 // 自增主键（仅列表分页游标使用）
 	SDKAppID     string
 	CampaignID   string
 	Title        string

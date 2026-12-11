@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,23 @@ func (m *memStore) ListEnabledWords(_ context.Context, _ string) ([]Word, error)
 		}
 	}
 	return out, nil
+}
+
+func (m *memStore) ListWords(_ context.Context, _ string, afterWord string, limit int) ([]Word, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Word, 0, len(m.words))
+	for _, w := range m.words {
+		if w.Word > afterWord {
+			out = append(out, w)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Word < out[j].Word })
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	return out, hasMore, nil
 }
 
 func (m *memStore) UpsertWord(_ context.Context, w *Word) error {

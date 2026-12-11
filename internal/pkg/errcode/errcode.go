@@ -85,6 +85,10 @@ const (
 	ModerationInvalidParam = 5002 // 审核管理接口参数非法
 	ModerationNotFound     = 5003 // 审核词条或命中记录不存在
 
+	// 管理后台运维 7000–7099
+	AdminOpsInvalidParam = 7001 // 管理运维接口参数缺失、格式错误或超限
+	AdminOpsNotFound     = 7002 // 管理运维目标资源不存在
+
 	// 智能客服 Desk 6000–6099
 	DeskInvalidParam     = 6001 // Desk 请求参数缺失、格式错误或超限
 	DeskNotFound         = 6002 // 客服会话、坐席或技能组不存在
@@ -221,6 +225,10 @@ func Message(code int) string {
 		return "invalid moderation param"
 	case ModerationNotFound:
 		return "moderation resource not found"
+	case AdminOpsInvalidParam:
+		return "invalid admin ops param"
+	case AdminOpsNotFound:
+		return "admin ops resource not found"
 	case DeskInvalidParam:
 		return "invalid desk param"
 	case DeskNotFound:
