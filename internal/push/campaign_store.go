@@ -18,6 +18,8 @@ type CampaignStore interface {
 	ListUserTags(ctx context.Context, sdkAppID, userID string, limit int) ([]string, error)
 	CreateCampaign(ctx context.Context, c *Campaign) error
 	GetCampaign(ctx context.Context, sdkAppID, campaignID string) (*Campaign, error)
+	ListCampaigns(ctx context.Context, sdkAppID string, afterID int64, limit int) ([]*Campaign, bool, error)
+	TagStats(ctx context.Context, sdkAppID string, limit int) ([]TagStat, error)
 	MarkCampaignRunning(ctx context.Context, sdkAppID, campaignID string, now time.Time) error
 	UpdateCampaignProgress(ctx context.Context, sdkAppID, campaignID, cursor string, sentDelta, failDelta int, now time.Time) error
 	FinishCampaign(ctx context.Context, sdkAppID, campaignID, status, errMsg string, now time.Time) error
@@ -196,6 +198,86 @@ LIMIT 1`, sdkAppID, campaignID).Scan(
 		c.FinishedAt = &t
 	}
 	return &c, nil
+}
+
+// ListCampaigns 按 id 倒序游标分页列出运营推送任务（管理后台 S17）。
+func (s *Store) ListCampaigns(ctx context.Context, sdkAppID string, afterID int64, limit int) ([]*Campaign, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, sdk_app_id, campaign_id, title, from_id, audience_type, online_only, status,
+	total_targets, sent_count, fail_count, created_by, created_at, updated_at, finished_at
+FROM im_push_campaigns
+WHERE sdk_app_id = ? AND id < ?
+ORDER BY id DESC
+LIMIT ?`, sdkAppID, afterID, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list campaigns: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*Campaign, 0, limit)
+	for rows.Next() {
+		var (
+			c          Campaign
+			onlineOnly int
+			finishedAt sql.NullTime
+		)
+		if err := rows.Scan(
+			&c.ID, &c.SDKAppID, &c.CampaignID, &c.Title, &c.FromID, &c.AudienceType, &onlineOnly, &c.Status,
+			&c.TotalTargets, &c.SentCount, &c.FailCount, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt, &finishedAt,
+		); err != nil {
+			return nil, false, fmt.Errorf("scan campaign: %w", err)
+		}
+		c.OnlineOnly = onlineOnly == 1
+		c.CreatedAt = c.CreatedAt.UTC()
+		c.UpdatedAt = c.UpdatedAt.UTC()
+		if finishedAt.Valid {
+			t := finishedAt.Time.UTC()
+			c.FinishedAt = &t
+		}
+		out = append(out, &c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("list campaigns rows: %w", err)
+	}
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	return out, hasMore, nil
+}
+
+// TagStat 表示单个运营标签的人数统计。
+type TagStat struct {
+	Tag   string `json:"name"`
+	Count int64  `json:"count"`
+}
+
+// TagStats 按标签聚合人数（命中 idx_app_tag_user 覆盖索引）。
+func (s *Store) TagStats(ctx context.Context, sdkAppID string, limit int) ([]TagStat, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT tag, COUNT(DISTINCT user_id)
+FROM im_user_tags
+WHERE sdk_app_id = ?
+GROUP BY tag
+ORDER BY COUNT(DISTINCT user_id) DESC, tag ASC
+LIMIT ?`, sdkAppID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("tag stats: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]TagStat, 0)
+	for rows.Next() {
+		var t TagStat
+		if err := rows.Scan(&t.Tag, &t.Count); err != nil {
+			return nil, fmt.Errorf("scan tag stat: %w", err)
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("tag stats rows: %w", err)
+	}
+	return out, nil
 }
 
 // MarkCampaignRunning 将 pending 任务标记为 running（幂等允许已 running）。

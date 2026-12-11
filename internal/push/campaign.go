@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -141,6 +142,54 @@ func (s *Service) GetUserTagsByAdmin(ctx context.Context, sdkAppID, userID strin
 		"user_id": userID,
 		"tags":    tags,
 	}, errcode.OK
+}
+
+// ListCampaignsByAdmin 处理 GET /push/campaigns（S17）：按 id 倒序游标分页列出任务。
+func (s *Service) ListCampaignsByAdmin(ctx context.Context, sdkAppID string, afterID int64, limit int) (any, int) {
+	if s.campaignStore == nil {
+		return nil, errcode.Internal
+	}
+	items, hasMore, err := s.campaignStore.ListCampaigns(ctx, sdkAppID, afterID, limit)
+	if err != nil {
+		s.log.Error("list campaigns failed", "sdk_app_id", sdkAppID, "err", err)
+		return nil, errcode.Internal
+	}
+	campaigns := make([]map[string]any, 0, len(items))
+	for _, c := range items {
+		campaigns = append(campaigns, map[string]any{
+			"campaign_id":   c.CampaignID,
+			"title":         c.Title,
+			"from_id":       c.FromID,
+			"audience_type": c.AudienceType,
+			"online_only":   c.OnlineOnly,
+			"status":        c.Status,
+			"total_targets": c.TotalTargets,
+			"sent_count":    c.SentCount,
+			"fail_count":    c.FailCount,
+			"created_by":    c.CreatedBy,
+			"created_at":    c.CreatedAt,
+			"updated_at":    c.UpdatedAt,
+			"finished_at":   c.FinishedAt,
+		})
+	}
+	resp := map[string]any{"campaigns": campaigns, "has_more": hasMore}
+	if hasMore && len(items) > 0 {
+		resp["next_cursor"] = strconv.FormatInt(items[len(items)-1].ID, 10)
+	}
+	return resp, errcode.OK
+}
+
+// TagStatsByAdmin 处理 GET /push/tags/stats（S17）：按标签聚合人数。
+func (s *Service) TagStatsByAdmin(ctx context.Context, sdkAppID string) (any, int) {
+	if s.campaignStore == nil {
+		return nil, errcode.Internal
+	}
+	stats, err := s.campaignStore.TagStats(ctx, sdkAppID, 200)
+	if err != nil {
+		s.log.Error("tag stats failed", "sdk_app_id", sdkAppID, "err", err)
+		return nil, errcode.Internal
+	}
+	return map[string]any{"tags": stats}, errcode.OK
 }
 
 // CreateCampaignByAdmin 处理 POST /push/campaigns。

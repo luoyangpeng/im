@@ -1,195 +1,316 @@
-<template>
-  <div class="page-card">
-    <h2 class="page-title">应用配置</h2>
-    <el-tabs v-model="tab">
-      <el-tab-pane label="功能配置" name="config">
-        <el-form label-width="140px" style="max-width: 640px">
-          <el-form-item label="多端登录策略">
-            <el-select v-model="configForm.multi_login_policy" style="width: 100%">
-              <el-option label="同平台踢旧 (kick_same_platform)" value="kick_same_platform" />
-              <el-option label="允许多端 (allow_multi)" value="allow_multi" />
-              <el-option label="全端踢旧 (kick_all)" value="kick_all" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="消息保留天数">
-            <el-input-number v-model="configForm.retention_days" :min="1" :max="3650" />
-          </el-form-item>
-          <el-form-item label="已读回执">
-            <el-switch v-model="flags.read_receipt" />
-          </el-form-item>
-          <el-form-item label="内容审核">
-            <el-switch v-model="flags.moderation" />
-          </el-form-item>
-          <el-form-item label="智能客服 Desk">
-            <el-switch v-model="flags.desk" />
-          </el-form-item>
-          <el-form-item label="音视频">
-            <el-switch v-model="flags.av" />
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="savingConfig" @click="saveConfig">保存配置</el-button>
-            <el-button :loading="loadingConfig" @click="loadConfig">重新加载</el-button>
-          </el-form-item>
-        </el-form>
-      </el-tab-pane>
-      <el-tab-pane label="回调配置" name="callback">
-        <el-form label-width="120px" style="max-width: 720px">
-          <el-form-item label="回调 URL">
-            <el-input v-model="cbForm.url" placeholder="https://example.com/callback" />
-          </el-form-item>
-          <el-form-item label="Secret">
-            <el-input v-model="cbForm.secret" type="password" show-password placeholder="写入时填写明文；回读已脱敏" />
-          </el-form-item>
-          <el-form-item label="Key ID">
-            <el-input v-model="cbForm.key_id" />
-          </el-form-item>
-          <el-form-item label="订阅事件">
-            <el-select v-model="cbForm.events" multiple filterable allow-create style="width: 100%">
-              <el-option label="BeforeSendMsg" value="BeforeSendMsg" />
-              <el-option label="AfterSendMsg" value="AfterSendMsg" />
-              <el-option label="AfterProfileChanged" value="AfterProfileChanged" />
-              <el-option label="AfterFriendAdd" value="AfterFriendAdd" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="超时 (ms)">
-            <el-input-number v-model="cbForm.timeout_ms" :min="100" :max="30000" />
-          </el-form-item>
-          <el-form-item label="失败放行">
-            <el-switch v-model="cbForm.fail_open" />
-          </el-form-item>
-          <el-form-item label="重试次数">
-            <el-input-number v-model="cbForm.retry_max" :min="0" :max="20" />
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="savingCb" @click="saveCallback">保存回调</el-button>
-            <el-button :loading="loadingCb" @click="loadCallback">重新加载</el-button>
-          </el-form-item>
-        </el-form>
-      </el-tab-pane>
-    </el-tabs>
-  </div>
-</template>
-
+<!--
+  应用配置页：应用卡片 / 功能开关（feature_flags）/ 业务回调（Before/AfterSendMsg）。
+  1:1 还原设计稿 appconfig.js；数据源 /v1/admin/apps/{sdk}/config 与 /callback。
+  说明：当前仅单应用（会话 sdkAppID）；测试回调与调用日志无后端能力，静态占位。
+-->
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
-import { adminFetch } from "@/api/client";
+import { computed, onMounted, ref } from "vue";
+
+import { iconSVG } from "@/icons";
+import { badge } from "@/ui/dom";
+import { openDrawer } from "@/ui/drawer";
+import { openModal } from "@/ui/modal";
+import { toast } from "@/ui/toast";
+import { esc, fmtNum, fmtWan } from "@/utils/format";
+import {
+  getAppConfig,
+  getCallbackConfig,
+  getDashboardSummary,
+  saveAppConfig,
+  saveCallbackConfig,
+  type AppConfig,
+  type CallbackConfig,
+  type DashboardSummary,
+} from "@/api/admin";
 import { useSessionStore } from "@/stores/session";
 
 const store = useSessionStore();
-const tab = ref("config");
-const loadingConfig = ref(false);
-const savingConfig = ref(false);
-const loadingCb = ref(false);
-const savingCb = ref(false);
+const sdkAppID = computed(() => store.session.sdkAppID);
 
-const configForm = reactive({
-  multi_login_policy: "kick_same_platform",
-  retention_days: 180,
-});
-const flags = reactive({
-  read_receipt: true,
-  moderation: true,
-  desk: true,
-  av: true,
-});
-const cbForm = reactive({
-  url: "",
-  secret: "",
-  key_id: "",
-  events: [] as string[],
-  timeout_ms: 2000,
-  fail_open: true,
-  retry_max: 3,
-});
+const summary = ref<DashboardSummary | null>(null);
+const config = ref<AppConfig | null>(null);
+const callback = ref<CallbackConfig | null>(null);
+const loading = ref(true);
 
-async function loadConfig() {
-  loadingConfig.value = true;
-  const res = await adminFetch<{
-    multi_login_policy: string;
-    retention_days: number;
-    feature_flags: Record<string, boolean>;
-  }>("GET", `/v1/admin/apps/${store.session.sdkAppID}/config`);
-  loadingConfig.value = false;
-  if (res.code !== 0) {
-    ElMessage.error(res.msg || "加载配置失败");
-    return;
-  }
-  configForm.multi_login_policy = res.data.multi_login_policy || "kick_same_platform";
-  configForm.retention_days = res.data.retention_days || 180;
-  Object.assign(flags, {
-    read_receipt: !!res.data.feature_flags?.read_receipt,
-    moderation: !!res.data.feature_flags?.moderation,
-    desk: !!res.data.feature_flags?.desk,
-    av: !!res.data.feature_flags?.av,
-  });
+/** FEATURES 功能开关展示映射（仅列出后端真实支持的 4 项）。 */
+const FEATURES: { key: string; name: string; desc: string }[] = [
+  { key: "read_receipt", name: "已读回执", desc: "单聊消息已读状态回执" },
+  { key: "moderation", name: "内容审核", desc: "命中敏感词机审拦截 / 复核" },
+  { key: "desk", name: "客服中心", desc: "在线客服与智能机器人协同" },
+  { key: "av", name: "音视频通话", desc: "单聊音视频信令通道" },
+];
+
+function flagOn(key: string): boolean {
+  const flags = config.value?.feature_flags || {};
+  return flags[key] !== false;
 }
 
 async function saveConfig() {
-  savingConfig.value = true;
-  const res = await adminFetch("PUT", `/v1/admin/apps/${store.session.sdkAppID}/config`, {
-    body: {
-      multi_login_policy: configForm.multi_login_policy,
-      retention_days: configForm.retention_days,
-      feature_flags: { ...flags },
-    },
+  const cfg = config.value;
+  if (!cfg) return;
+  const res = await saveAppConfig(sdkAppID.value, cfg);
+  if (res.code === 0) {
+    toast("配置已保存，全端热生效");
+  } else {
+    toast(res.msg || "保存失败", "error");
+  }
+}
+
+function toggleFlag(key: string) {
+  const cfg = config.value;
+  if (!cfg) return;
+  cfg.feature_flags = { ...(cfg.feature_flags || {}), [key]: !flagOn(key) };
+  const f = FEATURES.find((x) => x.key === key);
+  toast(`「${f?.name || key}」已${flagOn(key) ? "开启" : "关闭"}（保存后生效）`, flagOn(key) ? "success" : "warn");
+}
+
+/* ---------------- 回调配置 ---------------- */
+
+/** hasEvent 判断回调事件是否启用。 */
+function hasEvent(name: string): boolean {
+  return (callback.value?.events || []).includes(name);
+}
+
+async function saveCallback(patch: Partial<CallbackConfig>, okMsg: string) {
+  const cur = callback.value;
+  if (!cur) return;
+  const next: CallbackConfig = { ...cur, ...patch };
+  const res = await saveCallbackConfig(sdkAppID.value, next);
+  if (res.code === 0) {
+    callback.value = next;
+    toast(okMsg);
+  } else {
+    toast(res.msg || "保存失败", "error");
+  }
+}
+
+function toggleEvent(name: string) {
+  const cur = callback.value;
+  if (!cur) return;
+  const events = new Set(cur.events || []);
+  if (events.has(name)) events.delete(name);
+  else events.add(name);
+  saveCallback({ events: Array.from(events) }, `回调事件 ${name} 已${events.has(name) ? "启用" : "停用"}`);
+}
+
+function editCallbackURL() {
+  const cur = callback.value;
+  if (!cur) return;
+  openModal({
+    title: "修改回调配置",
+    icon: "link",
+    iconType: "brand",
+    body:
+      `<div class="field"><label>回调 URL<span class="req">*</span></label><input class="input" id="cb-url" value="${esc(cur.url)}" placeholder="https://biz.example.com/im/callback"></div>` +
+      `<div class="field"><label>回调密钥（留空保持不变，当前 ${esc(cur.secret || "未配置")}）</label><input class="input" id="cb-secret" placeholder="输入新密钥"></div>` +
+      '<div class="hint fs11 text3">需为 HTTPS 地址；修改后对所有回调事件即时生效。</div>',
+    actions: [
+      { text: "取消", onClick: (c) => c() },
+      {
+        text: "保存",
+        type: "btn-primary",
+        icon: "check",
+        onClick: async (c) => {
+          const url = (document.getElementById("cb-url") as HTMLInputElement)?.value.trim() || "";
+          const secret = (document.getElementById("cb-secret") as HTMLInputElement)?.value.trim() || "";
+          if (!url) {
+            toast("请填写回调 URL", "error");
+            return;
+          }
+          // secret 留空时后端保留现值（见 handleSetCallback 约定）
+          const res = await saveCallbackConfig(sdkAppID.value, { ...cur, url, secret });
+          if (res.code === 0) {
+            callback.value = { ...cur, url, secret: secret || cur.secret };
+            c();
+            toast("回调配置已更新");
+          } else {
+            toast(res.msg || "保存失败", "error");
+          }
+        },
+      },
+    ],
   });
-  savingConfig.value = false;
-  if (res.code !== 0) {
-    ElMessage.error(res.msg || "保存失败");
-    return;
-  }
-  ElMessage.success("配置已保存");
 }
 
-async function loadCallback() {
-  loadingCb.value = true;
-  const res = await adminFetch<{
-    url: string;
-    secret: string;
-    key_id: string;
-    events: string[];
-    timeout_ms: number;
-    fail_open: boolean;
-    retry_max: number;
-  }>("GET", `/v1/admin/apps/${store.session.sdkAppID}/callback`);
-  loadingCb.value = false;
-  if (res.code !== 0) {
-    ElMessage.error(res.msg || "加载回调失败");
-    return;
-  }
-  cbForm.url = res.data.url || "";
-  cbForm.secret = "";
-  cbForm.key_id = res.data.key_id || "";
-  cbForm.events = res.data.events || [];
-  cbForm.timeout_ms = res.data.timeout_ms || 2000;
-  cbForm.fail_open = !!res.data.fail_open;
-  cbForm.retry_max = res.data.retry_max ?? 3;
+function onTimeoutChange(v: string) {
+  saveCallback({ timeout_ms: parseInt(v, 10) }, `回调超时已调整为 ${v} ms`);
 }
 
-async function saveCallback() {
-  savingCb.value = true;
-  const body: Record<string, unknown> = {
-    url: cbForm.url,
-    key_id: cbForm.key_id,
-    events: cbForm.events,
-    timeout_ms: cbForm.timeout_ms,
-    fail_open: cbForm.fail_open,
-    retry_max: cbForm.retry_max,
-  };
-  if (cbForm.secret) body.secret = cbForm.secret;
-  const res = await adminFetch("PUT", `/v1/admin/apps/${store.session.sdkAppID}/callback`, { body });
-  savingCb.value = false;
-  if (res.code !== 0) {
-    ElMessage.error(res.msg || "保存回调失败");
-    return;
-  }
-  ElMessage.success("回调已保存");
-  await loadCallback();
+function onFailModeChange(v: string) {
+  saveCallback({ fail_open: v === "open" }, v === "open" ? "失败策略：放行并记录" : "失败策略：拦截发送");
+}
+
+function testCallback() {
+  // TODO(S17): 测试回调无后端触发接口，静态占位
+  toast("测试回调能力待后端建设", "info");
+}
+
+function openCallbackLog() {
+  // TODO(S17): 回调调用日志无后端查询接口，静态占位
+  openDrawer({
+    title: "回调调用日志",
+    sub: "callback invoke logs",
+    body:
+      '<div class="empty"><b>调用日志能力待后端建设</b><i>当前可通过审计日志（系统管理 → 操作日志）间接观察回调配置变更</i></div>',
+  });
 }
 
 onMounted(async () => {
-  await loadConfig();
-  await loadCallback();
+  try {
+    const [s, cfg, cb] = await Promise.all([
+      getDashboardSummary().catch(() => ({ data: undefined })),
+      getAppConfig(sdkAppID.value),
+      getCallbackConfig(sdkAppID.value).catch(() => ({ code: -1, msg: "", data: undefined as CallbackConfig | undefined })),
+    ]);
+    summary.value = s.data || null;
+    if (cfg.code === 0 && cfg.data) config.value = cfg.data;
+    else toast(cfg.msg || "加载应用配置失败", "error");
+    if (cb.code === 0 && cb.data) callback.value = cb.data;
+  } finally {
+    loading.value = false;
+  }
 });
 </script>
+
+<template>
+  <div>
+    <div class="page-head">
+      <div class="page-title">
+        <h1>应用配置</h1>
+        <p>多应用（租户）能力开关与业务回调管理 · 当前应用 SDKAppID {{ sdkAppID }}</p>
+      </div>
+      <div class="page-actions">
+        <button class="btn btn-primary" id="ac-newapp" @click="toast('多应用创建能力待租户中心建设', 'info')">
+          <span v-html="iconSVG('plus', 15)"></span>创建应用
+        </button>
+      </div>
+    </div>
+
+    <!-- 应用卡片（单应用） -->
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr))">
+      <div class="app-card cur">
+        <span class="ac-icon" style="background: linear-gradient(135deg, #6366f1, #22d3ee)">当</span>
+        <div class="ac-body">
+          <div class="ac-name">当前应用 <span v-html="badge('brand', '当前应用', true)"></span></div>
+          <div class="ac-meta">SDKAppID {{ sdkAppID }} · 生产环境</div>
+          <div class="ac-stats">
+            <div class="ac-stat">
+              <b>{{ fmtNum(summary?.online ?? 0) }}</b><i>当前在线</i>
+            </div>
+            <div class="ac-stat">
+              <b>{{ fmtWan(summary?.msg_today ?? 0) }}</b><i>今日消息</i>
+            </div>
+            <div class="ac-stat">
+              <b>{{ fmtNum(summary?.new_users_today ?? 0) }}</b><i>今日新增</i>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 功能开关 -->
+    <div class="mt14">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">
+            <span v-html="iconSVG('zap', 16)"></span>功能开关<span class="sub">PUT /v1/admin/apps/{sdk_app_id}/config · 热生效</span>
+          </span>
+          <div class="card-extra">
+            <button class="btn btn-primary btn-sm" @click="saveConfig" :disabled="!config">
+              <span v-html="iconSVG('check', 13)"></span>保存配置
+            </button>
+          </div>
+        </div>
+        <div class="card-body" style="padding-top: 4px" v-if="config">
+          <div class="grid" style="grid-template-columns: 1fr 1fr; column-gap: 34px">
+            <div class="switch-row" style="border-bottom: 1px dashed var(--border)" v-for="f in FEATURES" :key="f.key">
+              <div class="sr-meta">
+                <b>{{ f.name }}</b>
+                <i>{{ f.desc }}</i>
+              </div>
+              <span class="switch" :class="{ on: flagOn(f.key) }" @click="toggleFlag(f.key)"></span>
+            </div>
+          </div>
+          <div class="sec-title">高级配置</div>
+          <div class="form-row">
+            <div class="field">
+              <label>多端登录策略</label>
+              <select class="select" v-model="config.multi_login_policy">
+                <option value="kick_same_platform">同平台互踢（默认）</option>
+                <option value="allow_multi">允许多端同时在线</option>
+                <option value="kick_all">全端互踢（仅保留最新登录）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>消息漫游保留天数（1-3650）</label>
+              <input class="input" type="number" min="1" max="3650" v-model.number="config.retention_days" />
+            </div>
+          </div>
+        </div>
+        <div class="card-body" v-else>
+          <div class="empty"><b>{{ loading ? "加载中…" : "配置加载失败" }}</b></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 业务回调 -->
+    <div class="sec-title" style="font-size: 13px; margin: 22px 0 12px">业务回调</div>
+    <div class="dash-grid" style="grid-template-columns: 1fr 1fr" v-if="callback">
+      <div class="card" v-for="ev in [
+        { name: 'BeforeSendMsg', desc: '消息投递前调用，业务方可拦截或改写内容（同步阻塞，注意控制耗时）。' },
+        { name: 'AfterSendMsg', desc: '消息投递后异步通知，用于业务侧落库、统计与审计。' },
+      ]" :key="ev.name">
+        <div class="card-head">
+          <span class="card-title"><span v-html="iconSVG('webhook', 16)"></span>{{ ev.name }} 回调</span>
+          <span v-html="hasEvent(ev.name) ? badge('success', '已启用', true) : badge('neutral', '已停用', true)"></span>
+        </div>
+        <div class="card-body">
+          <p class="text2 fs12 mb14">{{ ev.desc }}</p>
+          <div class="field">
+            <label>回调地址</label>
+            <div class="cb-url">
+              <span v-html="iconSVG('link', 13)"></span>
+              <span style="flex: 1">{{ callback.url || "未配置" }}</span>
+              <button class="link-btn" @click="editCallbackURL">
+                <span v-html="iconSVG('edit', 12)"></span>修改
+              </button>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label>超时时间</label>
+              <select class="select" :value="String(callback.timeout_ms)" @change="onTimeoutChange(($event.target as HTMLSelectElement).value)">
+                <option v-for="t in [500, 800, 1200, 2000]" :key="t" :value="String(t)">{{ t }} ms</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>失败策略</label>
+              <select class="select" :value="callback.fail_open ? 'open' : 'closed'" @change="onFailModeChange(($event.target as HTMLSelectElement).value)">
+                <option value="open">失败放行并记录</option>
+                <option value="closed">失败拦截发送</option>
+              </select>
+            </div>
+          </div>
+          <div class="mini-kv">
+            <span class="k">重试次数</span>
+            <span class="v">至多 {{ callback.retry_max }} 次</span>
+          </div>
+          <div class="flex gap10 mt14">
+            <span class="switch" :class="{ on: hasEvent(ev.name) }" @click="toggleEvent(ev.name)"></span>
+            <button class="btn btn-ghost btn-sm" @click="testCallback">
+              <span v-html="iconSVG('zap', 13)"></span>发送测试回调
+            </button>
+            <button class="btn btn-ghost btn-sm" @click="openCallbackLog">
+              <span v-html="iconSVG('history', 13)"></span>调用日志
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card" v-else>
+      <div class="card-body">
+        <div class="empty"><b>{{ loading ? "加载中…" : "回调配置不可用" }}</b></div>
+      </div>
+    </div>
+  </div>
+</template>

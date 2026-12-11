@@ -1332,6 +1332,53 @@ func main() {
 	}
 	fmt.Println("[ok] S16: tag campaign push.campaign")
 
+	// S17: 管理后台运维扩展接口冒烟
+	s17Checks := []struct {
+		name string
+		path string
+	}{
+		{"accounts 列表", "/v1/admin/accounts?limit=10"},
+		{"批量在线状态", "/v1/admin/presence?user_ids=u_a,u_b"},
+		{"仪表盘汇总", "/v1/admin/dashboard/summary"},
+		{"仪表盘趋势", "/v1/admin/dashboard/trend?days=7"},
+		{"平台分布", "/v1/admin/dashboard/platforms"},
+		{"实时动态", "/v1/admin/dashboard/events?limit=5"},
+		{"通话详单", "/v1/admin/calls?limit=5"},
+		{"通话统计", "/v1/admin/calls/stats"},
+		{"审核策略回读", "/v1/admin/moderation/strategies"},
+		{"词库列表", "/v1/admin/moderation/words?limit=5"},
+		{"Campaign 列表", "/v1/admin/push/campaigns?limit=5"},
+		{"标签统计", "/v1/admin/push/tags/stats"},
+		{"Bridge 路由列表", "/v1/admin/bridge/routes"},
+		{"节点列表", "/v1/admin/nodes"},
+		{"密钥列表", "/v1/admin/keys"},
+		{"审计日志", "/v1/admin/audit-logs?limit=10"},
+	}
+	for _, c := range s17Checks {
+		st, out = adminRequest(http.MethodGet, c.path, nil)
+		if st != 200 || int(out["code"].(float64)) != errcode.OK {
+			panic(fmt.Sprintf("S17 %s failed: status=%d body=%v", c.name, st, out))
+		}
+	}
+	// 审计为异步入库：此前的写操作应已产生记录，轮询等待非空
+	deadlineAudit := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadlineAudit) {
+		st, out = adminRequest(http.MethodGet, "/v1/admin/audit-logs?limit=10", nil)
+		if st == 200 && int(out["code"].(float64)) == errcode.OK {
+			d, _ := out["data"].(map[string]any)
+			if logs, _ := d["logs"].([]any); len(logs) > 0 {
+				break
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	st, out = adminRequest(http.MethodGet, "/v1/admin/audit-logs?limit=10", nil)
+	if st != 200 || int(out["code"].(float64)) != errcode.OK ||
+		len(out["data"].(map[string]any)["logs"].([]any)) == 0 {
+		panic(fmt.Sprintf("audit logs empty: %v", out["data"]))
+	}
+	fmt.Println("[ok] S17: admin ops endpoints (accounts/dashboard/calls/audit/nodes)")
+
 	// S9c: C2C 发送后应有 MQ 发布（同进程 Worker 消费）；轮询 /metrics
 	deadline := time.Now().Add(5 * time.Second)
 	var mqPublishOK float64

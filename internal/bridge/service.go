@@ -99,6 +99,11 @@ func (s *Service) IsSelfHosted(ctx context.Context, sdkAppID, userID string) (bo
 	return s.store.IsSelfHosted(ctx, sdkAppID, userID)
 }
 
+// ListSelfRoutes 实现 admin.BridgeRouteAdmin：列出全部已切自建的用户（S17）。
+func (s *Service) ListSelfRoutes(ctx context.Context, sdkAppID string) ([]string, error) {
+	return s.store.ListSelfRoutes(ctx, sdkAppID)
+}
+
 // OnC2CAfterSend 实现 c2c.AfterSendHook：将发往老版腾讯端用户的自建消息异步桥接至腾讯云。
 func (s *Service) OnC2CAfterSend(_ context.Context, ev c2c.AfterSendEvent) {
 	if !s.cfg.Bridge.Enabled || s.tx == nil {

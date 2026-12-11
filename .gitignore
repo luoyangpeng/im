@@ -6,3 +6,5 @@ bin/
 .vscode/
 node_modules/
 web/admin/dist/
+configs/config.local.yaml
+

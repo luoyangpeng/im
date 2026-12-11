@@ -25,6 +25,7 @@ const (
 type BridgeStore interface {
 	UpdateRoutes(ctx context.Context, sdkAppID string, add, remove []string) error
 	IsSelfHosted(ctx context.Context, sdkAppID, userID string) (bool, error)
+	ListSelfRoutes(ctx context.Context, sdkAppID string) ([]string, error)
 	SaveMsgMapping(ctx context.Context, sdkAppID, txMsgKey, selfMsgID string, ttl time.Duration) error
 	GetSelfMsgID(ctx context.Context, sdkAppID, txMsgKey string) (string, error)
 	GetTxMsgKey(ctx context.Context, sdkAppID, selfMsgID string) (string, error)
@@ -62,6 +63,15 @@ func (s *Store) UpdateRoutes(ctx context.Context, sdkAppID string, add, remove [
 		return fmt.Errorf("bridge update routes: %w", err)
 	}
 	return nil
+}
+
+// ListSelfRoutes 列出全部已切入自建 IM 的用户（管理后台 S17；集合规模受灰度批次控制）。
+func (s *Store) ListSelfRoutes(ctx context.Context, sdkAppID string) ([]string, error) {
+	users, err := s.rdb.SMembers(ctx, fmt.Sprintf(routeSelfKeyFmt, sdkAppID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("bridge list routes: %w", err)
+	}
+	return users, nil
 }
 
 // IsSelfHosted 判断指定用户是否已切入自建 IM。

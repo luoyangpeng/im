@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 
 	"im/internal/admin"
 	"im/internal/appconfig"
+	"im/internal/audit"
 	"im/internal/auth"
 	"im/internal/avsignal"
 	"im/internal/bridge"
@@ -218,11 +221,17 @@ func Run(cfg *config.Config, opt Options) error {
 	adminHandler.SetModerationAdmin(modSvc)
 	adminHandler.SetCampaignAdmin(pushSvc)
 	adminHandler.SetGroupAdmin(groupSvc)
+	adminHandler.SetOpsStore(admin.NewOpsStore(db, rdb))
+	adminHandler.SetPresenceReader(routes)
+	auditStore := audit.NewStore(db)
+	auditRecorder := audit.NewRecorder(auditStore, logger)
+	adminHandler.SetAudit(auditRecorder, auditStore)
 	appCfgStore := appconfig.NewStore(db)
 	appCfgSvc := appconfig.New(cfg, appCfgStore, logger)
 	appCfgSvc.SetMultiLoginOverride(authSvc)
 	adminHandler.SetAppConfigAdmin(appCfgSvc)
 	deskHandler := desk.NewHandler(cfg, deskSvc, adminStore, logger, counters)
+	deskHandler.SetAuditRecorder(auditRecorder)
 
 	var txSender bridge.TencentSender
 	if cfg.Bridge.TencentSDKAppID != "" && cfg.Bridge.TencentSecretKey != "" {
@@ -327,6 +336,8 @@ func Run(cfg *config.Config, opt Options) error {
 	go gw.WatchHeartbeat(runCtx)
 	cbDispatcher.Start(runCtx)
 	avSvc.Start(runCtx)
+	auditRecorder.Start(runCtx)
+	nodeReport := startNodeReporter(runCtx, rdb, cfg, opt.Name, counters, logger)
 	if cfg.Bridge.Enabled {
 		bridgeSvc.Start(runCtx)
 	}
@@ -418,6 +429,8 @@ func Run(cfg *config.Config, opt Options) error {
 		_ = grpcLis.Close()
 	}
 	cancelRun()
+	auditRecorder.Wait()
+	nodeReport.wait()
 	if registry != nil {
 		dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = registry.Deregister(dctx, cfg.Server.NodeID)
@@ -446,6 +459,65 @@ func Run(cfg *config.Config, opt Options) error {
 	}
 	logger.Info("bye", "role", opt.Name)
 	return nil
+}
+
+// nodeReporter 周期向 Redis 自上报进程 runtime 指标，供管理后台集群节点页展示。
+type nodeReporter struct {
+	done chan struct{}
+	wg   sync.WaitGroup
+}
+
+// startNodeReporter 启动节点自上报协程：每 10s 写 node:{node_id}（TTL 15s）并维护 node:index 索引。
+func startNodeReporter(ctx context.Context, rdb *redis.Client, cfg *config.Config, role string, counters *metrics.Counters, logger *slog.Logger) *nodeReporter {
+	nr := &nodeReporter{done: make(chan struct{})}
+	startedAt := time.Now().UTC()
+	report := func() {
+		var mem runtime.MemStats
+		runtime.ReadMemStats(&mem)
+		payload := map[string]any{
+			"node_id":     cfg.Server.NodeID,
+			"role":        role,
+			"region_id":   cfg.Server.RegionID,
+			"mem_bytes":   mem.Alloc,
+			"goroutines":  runtime.NumGoroutine(),
+			"connections": counters.Snapshot()["connections"],
+			"started_at":  startedAt,
+			"updated_at":  time.Now().UTC(),
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		pipe := rdb.Pipeline()
+		pipe.Set(rctx, fmt.Sprintf("node:%s", cfg.Server.NodeID), raw, 15*time.Second)
+		pipe.SAdd(rctx, "node:index", cfg.Server.NodeID)
+		if _, err := pipe.Exec(rctx); err != nil {
+			logger.Warn("node report failed", "node_id", cfg.Server.NodeID, "err", err)
+		}
+	}
+	report()
+	nr.wg.Add(1)
+	go func() {
+		defer nr.wg.Done()
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				report()
+			}
+		}
+	}()
+	return nr
+}
+
+// wait 等待自上报协程退出。
+func (nr *nodeReporter) wait() {
+	nr.wg.Wait()
 }
 
 // advertiseGRPCAddr 将 ":9080" 形式补全为 127.0.0.1:9080，便于同机多进程联调。

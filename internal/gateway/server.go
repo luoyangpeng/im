@@ -123,6 +123,7 @@ type Router interface {
 	ClearOnlineIfConn(ctx context.Context, sdkAppID, userID, connID string) error
 	SetSession(ctx context.Context, sdkAppID, userID, deviceID, connID string, ttl time.Duration) error
 	DelSessionIfConn(ctx context.Context, sdkAppID, userID, deviceID, connID string) error
+	TrackOnlinePlatform(ctx context.Context, sdkAppID, platform string, delta int64) error
 }
 
 // ClusterKicker 定义跨节点踢下线能力（由 connrpc.Cluster 实现）；为空时仅踢本机。
@@ -341,6 +342,14 @@ func (s *Server) clearSessionRoutes(sess Session, connID string) {
 				"err", err,
 			)
 		}
+	}
+	if err := s.routes.TrackOnlinePlatform(ctx, sess.SDKAppID, sess.Platform, -1); err != nil {
+		s.log.Warn("untrack online platform failed",
+			"sdk_app_id", sess.SDKAppID,
+			"user", sess.UserID,
+			"platform", sess.Platform,
+			"err", err,
+		)
 	}
 }
 
@@ -683,6 +692,14 @@ func (s *Server) handleLogin(c *Conn, f *Frame) {
 				"sdk_app_id", sdkAppID,
 				"user", userID,
 				"conn_id", c.ID,
+				"err", err,
+			)
+		}
+		if err := s.routes.TrackOnlinePlatform(ctx, sdkAppID, platform, 1); err != nil {
+			s.log.Warn("track online platform failed",
+				"sdk_app_id", sdkAppID,
+				"user", userID,
+				"platform", platform,
 				"err", err,
 			)
 		}

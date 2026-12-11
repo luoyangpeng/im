@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"im/internal/admin"
+	"im/internal/audit"
 	"im/internal/config"
 	"im/internal/pkg/errcode"
 	"im/internal/pkg/metrics"
@@ -26,16 +27,80 @@ type NonceStore interface {
 
 // Handler 提供 /v1/desk/* HTTP 路由（AdminSig 鉴权）。
 type Handler struct {
-	cfg     *config.Config
-	svc     *Service
-	nonces  NonceStore
-	log     *slog.Logger
-	metrics *metrics.Counters
+	cfg      *config.Config
+	svc      *Service
+	nonces   NonceStore
+	auditRec *audit.Recorder
+	log      *slog.Logger
+	metrics  *metrics.Counters
 }
 
 // NewHandler 创建 Desk REST 处理器。
 func NewHandler(cfg *config.Config, svc *Service, nonces NonceStore, log *slog.Logger, m *metrics.Counters) *Handler {
 	return &Handler{cfg: cfg, svc: svc, nonces: nonces, log: log, metrics: m}
+}
+
+// SetAuditRecorder 注入操作审计写入器（S17：写方法异步落审计日志）。
+func (h *Handler) SetAuditRecorder(r *audit.Recorder) {
+	h.auditRec = r
+}
+
+// deskAuditActionFor 将 Desk 写请求映射为审计动作标识；非写请求返回空串（不落审计）。
+func deskAuditActionFor(method, relPath string) string {
+	if method != http.MethodPost && method != http.MethodPut && method != http.MethodDelete {
+		return ""
+	}
+	switch {
+	case relPath == "/skill_groups":
+		return "desk.skill_group_upsert"
+	case relPath == "/agents":
+		return "desk.agent_upsert"
+	case relPath == "/sessions":
+		return "desk.session_create"
+	case strings.HasPrefix(relPath, "/sessions/") && strings.HasSuffix(relPath, "/assign"):
+		return "desk.session_assign"
+	case strings.HasPrefix(relPath, "/sessions/") && strings.HasSuffix(relPath, "/reply"):
+		return "desk.session_reply"
+	case relPath == "/agent/presence":
+		return "desk.agent_presence"
+	case relPath == "/bots":
+		return "desk.bot_upsert"
+	case relPath == "/knowledge":
+		return "desk.knowledge_upsert"
+	}
+	return ""
+}
+
+// deskAuditTargetFor 提取 Desk 操作目标（会话 ID 或 body 中的业务 ID）。
+func deskAuditTargetFor(relPath string, rawBody []byte) string {
+	if strings.HasPrefix(relPath, "/sessions/") {
+		rest := strings.TrimPrefix(relPath, "/sessions/")
+		if i := strings.IndexByte(rest, '/'); i > 0 {
+			return rest[:i]
+		}
+		return rest
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rawBody, &body); err == nil {
+		for _, k := range []string{"session_id", "agent_id", "skill_group_id", "bot_id", "user_id"} {
+			if v, ok := body[k].(string); ok && v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// statusCaptureWriter 包装 ResponseWriter 以捕获最终状态码（供审计结果判定）。
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+// WriteHeader 记录状态码后透传。
+func (w *statusCaptureWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
 }
 
 // ServeHTTP 统一鉴权后分发 Desk 管理/坐席端点。
@@ -63,6 +128,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if relPath == "" {
 		relPath = "/"
 	}
+
+	// S17 审计：写方法在响应完成后异步落审计日志（不阻塞请求路径）。
+	start := time.Now()
+	aw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+	auditAction := deskAuditActionFor(r.Method, relPath)
+	defer func() {
+		if auditAction == "" || h.auditRec == nil {
+			return
+		}
+		result := audit.ResultOK
+		if aw.status >= 400 {
+			result = audit.ResultFailed
+		}
+		h.auditRec.Record(audit.Entry{
+			SDKAppID:  sdkAppID,
+			Domain:    audit.DomainDesk,
+			Operator:  strings.TrimSpace(r.Header.Get("X-Admin-User")),
+			Action:    auditAction,
+			Target:    deskAuditTargetFor(relPath, rawBody),
+			IP:        audit.ClientIP(r),
+			Result:    result,
+			LatencyMS: time.Since(start).Milliseconds(),
+		})
+	}()
+	w = aw
 
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
