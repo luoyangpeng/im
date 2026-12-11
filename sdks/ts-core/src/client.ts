@@ -1,4 +1,5 @@
 import {
+  AVSignalEvent,
   C2CMessage,
   ClientConfig,
   ConnectionState,
@@ -277,6 +278,54 @@ export class SelfHostedIMClient {
     return this.request('blacklist.list', { limit, cursor });
   }
 
+  // avInvite 发起音视频呼叫；服务端创建媒体房、签发主叫 Token，并向被叫下行 push.av.invite。
+  public avInvite(params: {
+    callees: string[];
+    mediaType: 'audio' | 'video';
+    timeoutSec?: number;
+    extra?: Record<string, any>;
+  }): Promise<{
+    call_id: string;
+    media_type: string;
+    room_id: string;
+    token: string;
+    timeout_sec: number;
+    timeout_at: string;
+  }> {
+    return this.request('av.invite', {
+      callees: params.callees,
+      media_type: params.mediaType,
+      timeout_sec: params.timeoutSec ?? 60,
+      extra: params.extra || {},
+    });
+  }
+
+  // avAccept 被叫接听，返回媒体房 Token 并通知主叫 push.av.accepted。
+  public avAccept(callId: string): Promise<{
+    call_id: string;
+    room_id: string;
+    token: string;
+    media_type: string;
+    caller: string;
+  }> {
+    return this.request('av.accept', { call_id: callId });
+  }
+
+  // avReject 被叫拒绝，主叫将收到 push.av.rejected。
+  public avReject(callId: string): Promise<{ call_id: string; state: string }> {
+    return this.request('av.reject', { call_id: callId });
+  }
+
+  // avCancel 主叫在无人接通前取消呼叫，被叫将收到 push.av.canceled。
+  public avCancel(callId: string): Promise<{ call_id: string; state: string }> {
+    return this.request('av.cancel', { call_id: callId });
+  }
+
+  // avHangup 接通后任一方挂断，其余参与方将收到 push.av.hangup。
+  public avHangup(callId: string): Promise<{ call_id: string; state: string }> {
+    return this.request('av.hangup', { call_id: callId });
+  }
+
   // onAppForeground 供小程序 onShow / 页面 visibilitychange 调用，快速探测或重连。
   public onAppForeground(): void {
     if (this.manualClosed || !this.userId) {
@@ -371,6 +420,16 @@ export class SelfHostedIMClient {
         this.setState('kicked');
         this.request('auth.kick_ack', {}).catch(() => undefined);
         this.emit('kicked', frame.body || { reason: 'kicked' });
+        break;
+      default:
+        // 音视频信令一族统一透传为 avEvent，事件子类型取 cmd 后缀（invite/accepted/...）。
+        if (frame.cmd.startsWith('push.av.')) {
+          const payload: AVSignalEvent = {
+            event: frame.cmd.slice('push.av.'.length),
+            ...(frame.body || {}),
+          };
+          this.emit('avEvent', payload);
+        }
         break;
     }
   }

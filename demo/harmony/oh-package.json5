@@ -1,0 +1,5 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "自建 IM HarmonyOS 快速跑通 Demo（对标腾讯云 IM Demo）",
+  "dependencies": {}
+}

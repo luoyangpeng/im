@@ -1,0 +1,332 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7A1B00000000000000000201 /* IMDemoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000101 /* IMDemoApp.swift */; };
+		7A1B00000000000000000202 /* IMStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000102 /* IMStore.swift */; };
+		7A1B00000000000000000203 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000103 /* RootView.swift */; };
+		7A1B00000000000000000204 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000104 /* LoginView.swift */; };
+		7A1B00000000000000000205 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000105 /* MainView.swift */; };
+		7A1B00000000000000000206 /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000106 /* ConversationView.swift */; };
+		7A1B00000000000000000207 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000107 /* ChatView.swift */; };
+		7A1B00000000000000000208 /* ContactView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000108 /* ContactView.swift */; };
+		7A1B00000000000000000209 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000109 /* CallView.swift */; };
+		7A1B00000000000000000015 /* SelfHostedIM in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1B00000000000000000013 /* SelfHostedIM */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		7A1B00000000000000000101 /* IMDemoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMDemoApp.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000102 /* IMStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMStore.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000103 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000104 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000105 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000106 /* ConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000107 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000108 /* ContactView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000109 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000004 /* IMDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = IMDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7A1B0000000000000000000A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A1B00000000000000000015 /* SelfHostedIM in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7A1B00000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000005 /* IMDemo */,
+				7A1B00000000000000000003 /* Products */,
+				7A1B00000000000000000007 /* Frameworks */,
+			);
+			sourceTree = "<group>";
+		};
+		7A1B00000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000004 /* IMDemo.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7A1B00000000000000000005 /* IMDemo */ = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000101 /* IMDemoApp.swift */,
+				7A1B00000000000000000102 /* IMStore.swift */,
+				7A1B00000000000000000006 /* Views */,
+			);
+			path = IMDemo;
+			sourceTree = "<group>";
+		};
+		7A1B00000000000000000006 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				7A1B00000000000000000103 /* RootView.swift */,
+				7A1B00000000000000000104 /* LoginView.swift */,
+				7A1B00000000000000000105 /* MainView.swift */,
+				7A1B00000000000000000106 /* ConversationView.swift */,
+				7A1B00000000000000000107 /* ChatView.swift */,
+				7A1B00000000000000000108 /* ContactView.swift */,
+				7A1B00000000000000000109 /* CallView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		7A1B00000000000000000007 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7A1B00000000000000000008 /* IMDemo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A1B0000000000000000000F /* Build configuration list for PBXNativeTarget "IMDemo" */;
+			buildPhases = (
+				7A1B00000000000000000009 /* Sources */,
+				7A1B0000000000000000000A /* Frameworks */,
+				7A1B0000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7A1B00000000000000000014 /* PBXTargetDependency */,
+			);
+			name = IMDemo;
+			packageProductDependencies = (
+				7A1B00000000000000000013 /* SelfHostedIM */,
+			);
+			productName = IMDemo;
+			productReference = 7A1B00000000000000000004 /* IMDemo.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7A1B00000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					7A1B00000000000000000008 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 7A1B0000000000000000000C /* Build configuration list for PBXProject "IMDemo" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 7A1B00000000000000000002;
+			packageReferences = (
+				7A1B00000000000000000012 /* XCLocalSwiftPackageReference "../../sdks/ios" */,
+			);
+			productRefGroup = 7A1B00000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7A1B00000000000000000008 /* IMDemo */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7A1B0000000000000000000B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7A1B00000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A1B00000000000000000201 /* IMDemoApp.swift in Sources */,
+				7A1B00000000000000000202 /* IMStore.swift in Sources */,
+				7A1B00000000000000000203 /* RootView.swift in Sources */,
+				7A1B00000000000000000204 /* LoginView.swift in Sources */,
+				7A1B00000000000000000205 /* MainView.swift in Sources */,
+				7A1B00000000000000000206 /* ConversationView.swift in Sources */,
+				7A1B00000000000000000207 /* ChatView.swift in Sources */,
+				7A1B00000000000000000208 /* ContactView.swift in Sources */,
+				7A1B00000000000000000209 /* CallView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7A1B00000000000000000014 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 7A1B00000000000000000013 /* SelfHostedIM */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		7A1B0000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		7A1B0000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7A1B00000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "IM Demo";
+				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.im.demo.IMDemo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7A1B00000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "IM Demo";
+				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.im.demo.IMDemo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7A1B0000000000000000000C /* Build configuration list for PBXProject "IMDemo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A1B0000000000000000000D /* Debug */,
+				7A1B0000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A1B0000000000000000000F /* Build configuration list for PBXNativeTarget "IMDemo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A1B00000000000000000010 /* Debug */,
+				7A1B00000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7A1B00000000000000000012 /* XCLocalSwiftPackageReference "../../sdks/ios" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../sdks/ios";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7A1B00000000000000000013 /* SelfHostedIM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7A1B00000000000000000012 /* XCLocalSwiftPackageReference "../../sdks/ios" */;
+			productName = SelfHostedIM;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 7A1B00000000000000000001 /* Project object */;
+}

@@ -1,0 +1,24 @@
+{
+  "pages": [
+    "pages/conversation/conversation",
+    "pages/contact/contact",
+    "pages/login/login",
+    "pages/chat/chat",
+    "pages/call/call"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#20293a",
+    "navigationBarTitleText": "自建 IM Demo",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f3f5f7"
+  },
+  "tabBar": {
+    "color": "#8a94a6",
+    "selectedColor": "#1f6feb",
+    "list": [
+      { "pagePath": "pages/conversation/conversation", "text": "会话" },
+      { "pagePath": "pages/contact/contact", "text": "通讯录" }
+    ]
+  },
+  "sitemapLocation": "sitemap.json"
+}

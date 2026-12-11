@@ -64,6 +64,12 @@ interface IMEventListener {
     fun onFriendAdded(event: JSONObject) {}
     fun onKicked(reason: String) {}
     fun onSyncCompleted(resp: JSONObject) {}
+
+    /**
+     * 音视频信令下行事件（push.av.* 统一入口，body 内 event 字段标识子类型：
+     * invite / accepted / rejected / canceled / hangup / timeout / busy / accepted_by_other）。
+     */
+    fun onAVSignal(event: JSONObject) {}
 }
 
 /**
@@ -344,6 +350,11 @@ class SelfHostedIMClient(
         request("friend.list", JSONObject().put("limit", limit).put("cursor", cursor), callback)
     }
 
+    /** 查询发给当前用户的好友申请列表；status 取 pending / all。 */
+    fun getFriendApplications(status: String = "pending", limit: Int = 50, callback: IMCallback<JSONObject>) {
+        request("friend.application.list", JSONObject().put("status", status).put("limit", limit), callback)
+    }
+
     fun addBlacklist(peerId: String, callback: IMCallback<JSONObject>) {
         request("blacklist.add", JSONObject().put("peer_id", peerId), callback)
     }
@@ -354,6 +365,52 @@ class SelfHostedIMClient(
 
     fun getBlacklist(limit: Int = 50, cursor: String = "", callback: IMCallback<JSONObject>) {
         request("blacklist.list", JSONObject().put("limit", limit).put("cursor", cursor), callback)
+    }
+
+    /**
+     * 发起音视频呼叫；服务端创建媒体房、签发主叫 Token，并向被叫下行 push.av.invite。
+     */
+    fun avInvite(
+        callees: List<String>,
+        mediaType: String,
+        timeoutSec: Int = 60,
+        extra: JSONObject = JSONObject(),
+        callback: IMCallback<JSONObject>
+    ) {
+        val body = JSONObject()
+            .put("callees", JSONArray(callees))
+            .put("media_type", mediaType)
+            .put("timeout_sec", timeoutSec)
+            .put("extra", extra)
+        request("av.invite", body, callback)
+    }
+
+    /**
+     * 被叫接听，返回媒体房 Token 并通知主叫 push.av.accepted。
+     */
+    fun avAccept(callId: String, callback: IMCallback<JSONObject>) {
+        request("av.accept", JSONObject().put("call_id", callId), callback)
+    }
+
+    /**
+     * 被叫拒绝，主叫将收到 push.av.rejected。
+     */
+    fun avReject(callId: String, callback: IMCallback<JSONObject>) {
+        request("av.reject", JSONObject().put("call_id", callId), callback)
+    }
+
+    /**
+     * 主叫在无人接通前取消呼叫，被叫将收到 push.av.canceled。
+     */
+    fun avCancel(callId: String, callback: IMCallback<JSONObject>) {
+        request("av.cancel", JSONObject().put("call_id", callId), callback)
+    }
+
+    /**
+     * 接通后任一方挂断，其余参与方将收到 push.av.hangup。
+     */
+    fun avHangup(callId: String, callback: IMCallback<JSONObject>) {
+        request("av.hangup", JSONObject().put("call_id", callId), callback)
     }
 
     private fun connectInternal(loginCallback: IMCallback<JSONObject>?, isReconnect: Boolean) {
@@ -443,6 +500,14 @@ class SelfHostedIMClient(
                     override fun onError(code: Int, message: String) {}
                 })
                 listeners.forEach { it.onKicked(reason) }
+            }
+            else -> {
+                val cmd = frame.optString("cmd", "")
+                // 音视频信令一族统一透传为 onAVSignal，事件子类型取 cmd 后缀。
+                if (cmd.startsWith("push.av.")) {
+                    body.put("event", cmd.removePrefix("push.av."))
+                    listeners.forEach { it.onAVSignal(body) }
+                }
             }
         }
     }

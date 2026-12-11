@@ -1,0 +1,8 @@
+{
+  "src": [
+    "pages/LoginPage",
+    "pages/MainPage",
+    "pages/ChatPage",
+    "pages/CallPage"
+  ]
+}

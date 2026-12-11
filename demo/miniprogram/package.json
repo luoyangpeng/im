@@ -1,0 +1,12 @@
+{
+  "name": "@selfhosted-im/demo-miniprogram",
+  "version": "1.0.0",
+  "private": true,
+  "description": "自建 IM 微信小程序快速跑通 Demo（对标腾讯云 IM Demo）",
+  "scripts": {
+    "sync:sdk": "node scripts/sync-sdk.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0"
+  }
+}

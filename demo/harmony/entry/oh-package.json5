@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "自建 IM HarmonyOS Demo 入口模块",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "@selfhosted/im": "file:../../../sdks/harmony"
+  }
+}

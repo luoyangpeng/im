@@ -1,0 +1,22 @@
+<view class="page">
+  <view class="header">
+    <input class="peer-input" value="{{newPeer}}" placeholder="输入对方 UserID 发起会话，如 u_b" bindinput="onPeerInput" confirm-type="go" bindconfirm="startChat" />
+    <button class="btn-primary go-btn" size="mini" bindtap="startChat">发起</button>
+  </view>
+
+  <view wx:if="{{conversations.length === 0}}" class="empty">暂无会话，输入 UserID 发起第一个会话吧</view>
+
+  <view wx:for="{{conversations}}" wx:key="conv_id" class="conv-item" data-peer="{{item.peer_id}}" bindtap="openChat">
+    <view class="avatar">{{item.initial}}</view>
+    <view class="conv-main">
+      <view class="conv-row">
+        <text class="conv-name">{{item.peer_id}}</text>
+        <text class="conv-time">{{item.timeText}}</text>
+      </view>
+      <view class="conv-row">
+        <text class="conv-preview">{{item.pinned ? '[置顶] ' : ''}}{{item.preview}}</text>
+        <view wx:if="{{item.unread > 0}}" class="badge">{{item.unread > 99 ? '99+' : item.unread}}</view>
+      </view>
+    </view>
+  </view>
+</view>

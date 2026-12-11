@@ -6,3 +6,11 @@ bin/
 .vscode/
 node_modules/
 web/admin/dist/
+# SDK 与 Demo 构建产物（ts-core 包产物、Web Demo 打包输出、小程序 vendor 同步产物）
+sdks/ts-core/dist/
+demo/web/dist/
+demo/miniprogram/vendor/
+# HarmonyOS 工程产物（ohpm 依赖、hvigor 缓存与模块构建输出）
+oh_modules/
+.hvigor/
+demo/harmony/**/build/

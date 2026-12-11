@@ -1,0 +1,40 @@
+<view class="page">
+  <view class="card">
+    <view class="card-title">添加好友</view>
+    <view class="add-row">
+      <input class="input" value="{{toUserId}}" placeholder="对方 UserID，如 u_b" bindinput="onToInput" />
+      <input class="input" value="{{message}}" placeholder="验证信息（可选）" bindinput="onMsgInput" />
+      <button class="btn-primary" size="mini" loading="{{adding}}" bindtap="onAdd">发送申请</button>
+    </view>
+  </view>
+
+  <view wx:if="{{applications.length > 0}}" class="card">
+    <view class="card-title">好友申请（{{applications.length}}）</view>
+    <view wx:for="{{applications}}" wx:key="request_id" class="row">
+      <view class="avatar">{{item.initial}}</view>
+      <view class="row-main">
+        <view>{{item.from_id}}</view>
+        <view class="muted-text">{{item.message || '请求加你为好友'}}</view>
+      </view>
+      <view class="row-actions">
+        <button class="btn-primary mini-btn" size="mini" data-id="{{item.request_id}}" data-action="accept" bindtap="onRespond">同意</button>
+        <button class="mini-btn" size="mini" data-id="{{item.request_id}}" data-action="reject" bindtap="onRespond">拒绝</button>
+      </view>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="card-title">好友列表（{{friends.length}}）</view>
+    <view wx:if="{{friends.length === 0}}" class="empty">暂无好友</view>
+    <view wx:for="{{friends}}" wx:key="peer_id" class="row">
+      <view class="avatar">{{item.initial}}</view>
+      <view class="row-main">
+        <view>{{item.peer_id}}</view>
+      </view>
+      <view class="row-actions">
+        <button class="btn-primary mini-btn" size="mini" data-peer="{{item.peer_id}}" bindtap="goChat">发消息</button>
+        <button class="mini-btn danger" size="mini" data-peer="{{item.peer_id}}" bindtap="onRemove">删除</button>
+      </view>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,4 @@
+{
+  "desc": "Demo 工程，不用于搜索收录",
+  "rules": [{ "action": "disallow", "page": "*" }]
+}

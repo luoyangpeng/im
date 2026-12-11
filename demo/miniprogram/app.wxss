@@ -1,0 +1,34 @@
+page {
+  background: #f3f5f7;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 28rpx;
+  color: #303133;
+}
+
+.btn-primary {
+  background: #1f6feb;
+  color: #fff;
+  border-radius: 8rpx;
+}
+
+.btn-primary::after {
+  border: none;
+}
+
+.avatar {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 12rpx;
+  background: #1f6feb;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  flex-shrink: 0;
+}
+
+.muted-text {
+  color: #909399;
+  font-size: 24rpx;
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@selfhosted/im",
+  "version": "1.0.0",
+  "description": "自建 IM HarmonyOS（ArkTS）轻量客户端 SDK：WebSocket 长连接、心跳重连、sync.pull 增量同步、富媒体直传、好友关系链与 av.* 音视频信令",
+  "main": "Index.ets",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {}
+}

@@ -1,8 +1,9 @@
+// 显式引用 index，兼容微信小程序 CommonJS 运行时的模块解析（目录 require 不保证命中 index.js）
 import {
   SelfHostedIMClient,
   SocketConnection,
   TransportAdapter,
-} from '../../ts-core/src';
+} from '../../ts-core/src/index';
 
 // 精简微信全局声明，避免强依赖特定版本的 miniprogram-api-typings
 declare const wx: {

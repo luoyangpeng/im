@@ -40,6 +40,9 @@ public protocol SelfHostedIMDelegate: AnyObject {
     func imClient(_ client: SelfHostedIMClient, didAddFriend event: [String: Any])
     func imClient(_ client: SelfHostedIMClient, didKicked reason: String)
     func imClient(_ client: SelfHostedIMClient, didCompleteSync resp: [String: Any])
+    /// 音视频信令下行事件（push.av.* 统一入口，event 字段标识子类型：
+    /// invite / accepted / rejected / canceled / hangup / timeout / busy / accepted_by_other）。
+    func imClient(_ client: SelfHostedIMClient, didReceiveAVSignal event: [String: Any])
 }
 
 public extension SelfHostedIMDelegate {
@@ -52,6 +55,7 @@ public extension SelfHostedIMDelegate {
     func imClient(_ client: SelfHostedIMClient, didAddFriend event: [String: Any]) {}
     func imClient(_ client: SelfHostedIMClient, didKicked reason: String) {}
     func imClient(_ client: SelfHostedIMClient, didCompleteSync resp: [String: Any]) {}
+    func imClient(_ client: SelfHostedIMClient, didReceiveAVSignal event: [String: Any]) {}
 }
 
 /// SelfHostedIMClient 为原生 iOS 零三方依赖自建 IM 客户端（基于系统 URLSessionWebSocketTask）。
@@ -299,6 +303,11 @@ public final class SelfHostedIMClient: NSObject, URLSessionWebSocketDelegate {
         request(cmd: "friend.list", body: ["limit": limit, "cursor": cursor], completion: completion)
     }
 
+    /// 查询发给当前用户的好友申请列表；status 取 pending / all。
+    public func getFriendApplications(status: String = "pending", limit: Int = 50, completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
+        request(cmd: "friend.application.list", body: ["status": status, "limit": limit], completion: completion)
+    }
+
     public func addBlacklist(peerID: String, completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
         request(cmd: "blacklist.add", body: ["peer_id": peerID], completion: completion)
     }
@@ -309,6 +318,32 @@ public final class SelfHostedIMClient: NSObject, URLSessionWebSocketDelegate {
 
     public func getBlacklist(limit: Int = 50, cursor: String = "", completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
         request(cmd: "blacklist.list", body: ["limit": limit, "cursor": cursor], completion: completion)
+    }
+
+    /// 发起音视频呼叫；服务端创建媒体房、签发主叫 Token，并向被叫下行 push.av.invite。
+    public func avInvite(callees: [String], mediaType: String, timeoutSec: Int = 60, extra: [String: Any] = [:], completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
+        let body: [String: Any] = ["callees": callees, "media_type": mediaType, "timeout_sec": timeoutSec, "extra": extra]
+        request(cmd: "av.invite", body: body, completion: completion)
+    }
+
+    /// 被叫接听，返回媒体房 Token 并通知主叫 push.av.accepted。
+    public func avAccept(callID: String, completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
+        request(cmd: "av.accept", body: ["call_id": callID], completion: completion)
+    }
+
+    /// 被叫拒绝，主叫将收到 push.av.rejected。
+    public func avReject(callID: String, completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
+        request(cmd: "av.reject", body: ["call_id": callID], completion: completion)
+    }
+
+    /// 主叫在无人接通前取消呼叫，被叫将收到 push.av.canceled。
+    public func avCancel(callID: String, completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
+        request(cmd: "av.cancel", body: ["call_id": callID], completion: completion)
+    }
+
+    /// 接通后任一方挂断，其余参与方将收到 push.av.hangup。
+    public func avHangup(callID: String, completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
+        request(cmd: "av.hangup", body: ["call_id": callID], completion: completion)
     }
 
     private func request(cmd: String, body: [String: Any], completion: @escaping (Result<[String: Any], IMClientError>) -> Void) {
@@ -427,7 +462,12 @@ public final class SelfHostedIMClient: NSObject, URLSessionWebSocketDelegate {
             let reason = body["reason"] as? String ?? "kicked"
             DispatchQueue.main.async { self.delegate?.imClient(self, didKicked: reason) }
         default:
-            break
+            // 音视频信令一族统一透传为 didReceiveAVSignal，事件子类型取 cmd 后缀。
+            if cmd.hasPrefix("push.av.") {
+                var event = body
+                event["event"] = String(cmd.dropFirst("push.av.".count))
+                DispatchQueue.main.async { self.delegate?.imClient(self, didReceiveAVSignal: event) }
+            }
         }
     }
 

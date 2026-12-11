@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": false,
+    "target": "ES2017",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "experimentalDecorators": true,
+    "lib": ["ES2017"],
+    "typeRoots": []
+  },
+  "include": ["app.ts", "utils/**/*.ts", "pages/**/*.ts", "typings.d.ts"],
+  "exclude": ["node_modules", "vendor", "scripts"]
+}

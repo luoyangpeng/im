@@ -78,6 +78,7 @@ docs/architecture/
 | S14 | Desk 人工 MVP | Phase 3（可提前） | S2、S4、S7 |
 | S15 | Desk Bot | Phase 3 | S14 |
 | S16 | 多机房 / 运营推送 | Phase 3 | S9 |
+| S17 | 五端快速跑通 Demo | Phase 3 | S1–S8、S12、五端 SDK |
 
 可并行：S5 ∥ S6 ∥ S7（均依赖 S2）；S11 ∥ S12（依赖稳定消息通道）；S13 与 S14 可分人。
 
@@ -253,6 +254,15 @@ docs/architecture/
 | 验收 | 打标后标签推送达目标用户；全员任务分批完成；运营消费与 `im.msg.push` 隔离；客户端可拉取多区域接入地址 |
 | 子进度 | **S16 服务端 MVP 已完成**：标签/任务表 + Admin API + Worker 分批扇出 + 接入地址发现 + 演练 runbook；跨机房数据热备实操与厂商离线通道留后续 |
 
+### S17 五端快速跑通 Demo
+
+| 项 | 内容 |
+| --- | --- |
+| 目录 | `demo/web`、`demo/miniprogram`、`demo/android`、`demo/ios`、`demo/harmony`、`sdks/` |
+| 实现 | 对标腾讯云 IM Demo 的五端体验 App（登录/会话未读/单聊文本+图片+漫游+撤回+已读/通讯录好友/音视频通话信令 UI）；SDK 补齐 `av.*` 五个方法与 `push.av.*` 事件分发；五端内置 `GenerateTestUserSig` 本地测试签发；`sdks/android/build.gradle.kts`、`sdks/ios/Package.swift` 与 `sdks/harmony` HAR 模块构建描述 |
+| 接口 | 复用既有协议，不新增服务端接口 |
+| 验收 | Web 双窗口互发文本/图片/好友申请/音视频信令全流程；小程序/模拟器/Android/iOS/HarmonyOS 工程可编译打开并按各自 README 跑通登录与单聊 |
+
 ---
 
 ## 4. 每刀完成定义（DoD）
@@ -266,7 +276,7 @@ docs/architecture/
 
 ## 5. 当前建议起点
 
-**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S13 管理后台企业级一期（Vue3+Element Plus + 群组/应用配置 Admin）→ S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现。下一优先可增强 S13（RBAC/BFF/统计）、Desk 坐席 Web、或 S16 跨机房热备实操与离线厂商通道。**
+**当前已完成腾讯云 IM 最小化迁移路线主路径：S5 富媒体 → S6 Work 群 → S7 Admin REST 与回调 → S8 资料与关系链 → 断网增量同步 `sync.pull` → 迁移工具 `cmd/txmigrate` → 双轨桥接 `internal/bridge` → 四端轻量 SDK → S10 多群类型 → S9（Presence / Token / MQ Worker / Conn 拆分 RoutePush·Kick）→ S11 内容审核 → S12 音视频通话信令 → S13 管理后台企业级一期（Vue3+Element Plus + 群组/应用配置 Admin）→ S14 Desk 人工 MVP → S15 Desk Bot（欢迎语/FAQ/转人工）→ S16 运营推送与多接入发现 → S17 五端快速跑通 Demo（Web/小程序/Android/iOS/HarmonyOS + SDK `av.*` 与 `GenerateTestUserSig`）。下一优先可增强 S13（RBAC/BFF/统计）、Desk 坐席 Web、或 S16 跨机房热备实操与离线厂商通道。**
 
 完成后即可具备单聊全媒体/自定义消息、Work/Public/Meeting/AVChatRoom 群、资料关系链、同步敏感词拦截与异步多媒体违规撤回、1v1/多人通话信令（mock RTC Token）、企业级管理后台（账号/消息/群组/应用配置/审核/推送）、智能客服 Bot+人工进线/排队/坐席代发、全员/标签运营推送（独立 topic）、多区域接入地址发现、多副本跨节点推送/互踢、服务端管理与回调以及灰度双轨平滑切换能力。
 
@@ -290,4 +300,5 @@ docs/architecture/
 [x] S14 Desk 人工（会话状态机 / 技能组排队 / 坐席 REST 回复走 C2C；Bot/工单后续）
 [x] S15 Desk Bot（欢迎语 / FAQ / 知识库关键词 / 转人工规则 / im.desk.bot；RAG/LLM 后续）
 [x] S16 多机房 / 运营推送（标签与全员 Campaign + im.push.campaign + 接入地址发现；跨机房热备实操后续）
+[x] S17 五端快速跑通 Demo（demo/ 五端五页对标腾讯云 Demo；SDK av.* + GenerateTestUserSig；群聊 UI/真实 RTC 媒体后续）
 ```

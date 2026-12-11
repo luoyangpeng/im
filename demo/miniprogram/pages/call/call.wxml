@@ -1,0 +1,43 @@
+<view class="page">
+  <view class="call-avatar">{{initial}}</view>
+  <view class="call-name">{{call.peer}}</view>
+
+  <view wx:if="{{call.phase === 'outgoing'}}" class="call-status">正在等待对方接听（{{call.mediaType === 'audio' ? '语音' : '视频'}}通话）…</view>
+  <view wx:elif="{{call.phase === 'incoming'}}" class="call-status">邀请你进行{{call.mediaType === 'audio' ? '语音' : '视频'}}通话…</view>
+  <block wx:elif="{{call.phase === 'in_call'}}">
+    <view class="call-timer">{{durationText}}</view>
+    <view class="call-status">通话中（{{call.mediaType === 'audio' ? '语音' : '视频'}}）</view>
+  </block>
+  <view wx:else class="call-status">通话已结束{{call.reason ? '：' + call.reason : ''}}</view>
+
+  <view class="media-area">
+    信令演示环境：媒体房 Token 为服务端 mock（room_id: {{call.roomId || '—'}}）。接入真实 RTC 后，此处渲染本地/远端画面，并用该 Token 进房。
+  </view>
+
+  <view class="buttons">
+    <view wx:if="{{call.phase === 'outgoing'}}" class="btn-wrap" bindtap="onCancel">
+      <view class="circle-btn red">✕</view>
+      <view class="btn-label">取消</view>
+    </view>
+    <block wx:if="{{call.phase === 'incoming'}}">
+      <view class="btn-wrap" bindtap="onReject">
+        <view class="circle-btn red">✕</view>
+        <view class="btn-label">拒绝</view>
+      </view>
+      <view class="btn-wrap" bindtap="onAccept">
+        <view class="circle-btn green">✓</view>
+        <view class="btn-label">接听</view>
+      </view>
+    </block>
+    <view wx:if="{{call.phase === 'in_call'}}" class="btn-wrap" bindtap="onHangup">
+      <view class="circle-btn red">✕</view>
+      <view class="btn-label">挂断</view>
+    </view>
+    <view wx:if="{{call.phase === 'idle'}}" class="btn-wrap" bindtap="goBack">
+      <view class="circle-btn gray">←</view>
+      <view class="btn-label">返回</view>
+    </view>
+  </view>
+
+  <view class="token">call_id: {{call.callId || '—'}} · token: {{call.token || '—'}}</view>
+</view>

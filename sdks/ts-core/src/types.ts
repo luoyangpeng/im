@@ -96,6 +96,24 @@ export interface FriendRequestItem {
   created_at: string;
 }
 
+// AVSignalEvent 统一承载 push.av.* 下行事件载荷（对齐 04-protocol-api.md 音视频信令章）。
+export interface AVSignalEvent {
+  // 事件子类型：invite / accepted / rejected / canceled / hangup / timeout / busy / accepted_by_other
+  event: string;
+  call_id: string;
+  media_type?: 'audio' | 'video';
+  caller?: string;
+  callees?: string[];
+  // 触发本次状态变更的操作者（如 reject / hangup 的操作人）
+  operator?: string;
+  room_id?: string;
+  state?: string;
+  timeout_sec?: number;
+  timeout_at?: string;
+  extra?: Record<string, any>;
+  [key: string]: any;
+}
+
 // SocketConnection 抽象单条 WebSocket 连接，由 Web / 小程序各自实现。
 export interface SocketConnection {
   send(data: string): void;
@@ -137,4 +155,5 @@ export interface IMEventMap {
   friendAdded: { request_id: string; peer_id: string; handled_at: string };
   kicked: { reason: string };
   syncCompleted: { conversations: ConversationItem[]; unread_total: number; server_time: string };
+  avEvent: AVSignalEvent;
 }
