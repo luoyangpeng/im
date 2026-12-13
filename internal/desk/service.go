@@ -28,15 +28,21 @@ type C2CSender interface {
 	SendSystem(ctx context.Context, sdkAppID, fromID string, req c2c.SendReq, opts c2c.SystemSendOptions) (*c2c.SendResp, int)
 }
 
+// AccountRegistrar 定义将虚拟客服号写入 im_accounts 的最小接口，避免用户向 im_peer_id 发信时被账号校验拒绝。
+type AccountRegistrar interface {
+	UpsertAccounts(ctx context.Context, sdkAppID string, userIDs []string, now time.Time) (int, error)
+}
+
 // Service 编排客服会话状态机、技能组排队、坐席分配与 Bot FAQ。
 type Service struct {
-	cfg     *config.Config
-	store   DataStore
-	c2c     C2CSender
-	pusher  Pusher
-	broker  BotPublisher
-	log     *slog.Logger
-	metrics *metrics.Counters
+	cfg      *config.Config
+	store    DataStore
+	c2c      C2CSender
+	pusher   Pusher
+	accounts AccountRegistrar
+	broker   BotPublisher
+	log      *slog.Logger
+	metrics  *metrics.Counters
 }
 
 // New 创建 Desk 服务。
@@ -49,6 +55,11 @@ func New(cfg *config.Config, store DataStore, sender C2CSender, pusher Pusher, l
 		log:     log,
 		metrics: m,
 	}
+}
+
+// SetAccountRegistrar 注入虚拟客服号账号登记器（由装配阶段调用；可为空）。
+func (s *Service) SetAccountRegistrar(reg AccountRegistrar) {
+	s.accounts = reg
 }
 
 // StartSession 处理 desk.session.start：创建会话；默认按 skip_bot_on_start 进入排队，with_bot 可强制进 Bot。
@@ -312,6 +323,10 @@ func (s *Service) UpsertSkillGroup(ctx context.Context, sdkAppID string, body js
 	}
 	if err := s.store.UpsertSkillGroup(ctx, g); err != nil {
 		s.log.Error("desk.upsert skill group", "err", err)
+		return nil, errcode.Internal
+	}
+	if err := s.ensurePeerAccount(ctx, sdkAppID, peer); err != nil {
+		s.log.Error("desk.ensure peer account", "sdk_app_id", sdkAppID, "im_peer_id", peer, "err", err)
 		return nil, errcode.Internal
 	}
 	return map[string]any{
@@ -822,6 +837,10 @@ func (s *Service) resolveSkillGroup(ctx context.Context, sdkAppID, skillGroupID 
 		return nil, errcode.Internal
 	}
 	if sg != nil {
+		if err := s.ensurePeerAccount(ctx, sdkAppID, sg.ImPeerID); err != nil {
+			s.log.Error("desk.ensure peer account", "sdk_app_id", sdkAppID, "im_peer_id", sg.ImPeerID, "err", err)
+			return nil, errcode.Internal
+		}
 		return sg, errcode.OK
 	}
 	if skillGroupID != s.cfg.Desk.DefaultSkillGroup {
@@ -842,7 +861,23 @@ func (s *Service) resolveSkillGroup(ctx context.Context, sdkAppID, skillGroupID 
 		s.log.Error("desk.lazy create skill group", "err", err)
 		return nil, errcode.Internal
 	}
+	if err := s.ensurePeerAccount(ctx, sdkAppID, sg.ImPeerID); err != nil {
+		s.log.Error("desk.ensure default peer account", "sdk_app_id", sdkAppID, "im_peer_id", sg.ImPeerID, "err", err)
+		return nil, errcode.Internal
+	}
 	return sg, errcode.OK
+}
+
+// ensurePeerAccount 将虚拟客服号幂等写入 im_accounts，供用户侧 c2c.send 通过接收方账号校验。
+func (s *Service) ensurePeerAccount(ctx context.Context, sdkAppID, peerID string) error {
+	if s.accounts == nil || strings.TrimSpace(peerID) == "" {
+		return nil
+	}
+	_, err := s.accounts.UpsertAccounts(ctx, sdkAppID, []string{peerID}, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("ensure desk peer account: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) loadUserSession(ctx context.Context, sdkAppID, userID, sessionID string) (*Session, int) {

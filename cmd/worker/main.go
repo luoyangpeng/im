@@ -16,6 +16,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
 
+	"im/internal/admin"
 	"im/internal/c2c"
 	"im/internal/callback"
 	"im/internal/config"
@@ -125,8 +126,12 @@ func main() {
 		},
 	})
 
+	adminStore := admin.NewStore(db, rdb)
+	c2cSvc.SetAccountChecker(adminStore)
+
 	deskStore := desk.NewStore(db, rdb)
 	deskSvc := desk.New(cfg, deskStore, c2cSvc, cluster, logger, counters)
+	deskSvc.SetAccountRegistrar(adminStore)
 	deskSvc.SetBroker(broker)
 
 	runner := worker.New(cfg, broker, cluster, pushSvc, cbDispatcher, logger, counters)

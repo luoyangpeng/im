@@ -74,3 +74,24 @@ export function formatDuration(ms: number): string {
 export function initialOf(id: string): string {
   return (id || "?").replace(/^u_/, "").charAt(0).toUpperCase() || "?";
 }
+
+// avatarColor 按标识哈希生成稳定头像底色（对齐腾讯 IM Demo 多彩头像）。
+const AVATAR_PALETTE = [
+  "#1c66e5",
+  "#07c160",
+  "#ff8f1f",
+  "#fa5151",
+  "#8a64e5",
+  "#00b8a9",
+  "#ed7b2f",
+  "#2b87db",
+];
+
+export function avatarColor(id: string): string {
+  if (!id) return AVATAR_PALETTE[0];
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
+}

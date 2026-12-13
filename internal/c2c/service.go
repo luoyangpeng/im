@@ -73,6 +73,11 @@ type RelationChecker interface {
 	IsBlocked(ctx context.Context, sdkAppID, fromID, toID string) (bool, error)
 }
 
+// AccountChecker 定义单聊发送前校验接收方账号是否已导入且 active 的最小接口，由 admin 存储实现并注入。
+type AccountChecker interface {
+	IsActiveAccount(ctx context.Context, sdkAppID, userID string) (bool, error)
+}
+
 // BeforeSendDecision 表示发前同步回调（BeforeSendMsg）的裁决结果。
 type BeforeSendDecision struct {
 	Action          string
@@ -199,6 +204,7 @@ type Service struct {
 	msgPush       MsgPushPublisher
 	conv          ConversationHook
 	relations     RelationChecker
+	accounts      AccountChecker
 	beforeSend    BeforeSendHook
 	moderation    ModerationChecker
 	afterSendList []AfterSendHook
@@ -220,6 +226,11 @@ func (s *Service) SetConversationHook(hook ConversationHook) {
 // SetRelationChecker 注入黑名单检查器（由 cmd/im 在装配阶段调用；可为空）。
 func (s *Service) SetRelationChecker(checker RelationChecker) {
 	s.relations = checker
+}
+
+// SetAccountChecker 注入接收方账号存在性检查器（由 cmd/im 在装配阶段调用；可为空）。
+func (s *Service) SetAccountChecker(checker AccountChecker) {
+	s.accounts = checker
 }
 
 // SetModerationChecker 注入内容审核钩子（S11；可为空）。
@@ -270,12 +281,13 @@ type SendResp struct {
 // SystemSendOptions 控制管理员代发或双轨桥接转发时的行为选项。
 type SystemSendOptions struct {
 	SkipBlacklist      bool   // 是否跳过黑名单校验
+	SkipAccountCheck   bool   // 是否跳过接收方账号存在性校验
 	SkipBeforeCallback bool   // 是否跳过 BeforeSendMsg 同步回调
 	SkipModeration     bool   // 是否跳过内容审核（同步+异步送审）
 	BridgeOrigin       string // 来源标识（如 "tencent"），用于发后桥接防环
 }
 
-// Send 处理单聊消息发送请求：执行参数校验、黑名单与发前回调检查、client_msg_id 幂等去重、
+// Send 处理单聊消息发送请求：执行参数校验、接收方账号与黑名单及发前回调检查、client_msg_id 幂等去重、
 // 分配会话 seq、持久化至 MySQL 并触发在线推送与多端回显。
 // 返回响应体及 internal/pkg/errcode 中定义的业务错误码；重复发送返回 errcode.OK 并标记 Duplicate。
 func (s *Service) Send(ctx context.Context, sdkAppID, fromID string, body json.RawMessage) (any, int) {
@@ -343,6 +355,20 @@ func (s *Service) sendInternal(ctx context.Context, sdkAppID, fromID string, req
 			CreatedAt: exist.CreatedAt,
 			Duplicate: true,
 		}, errcode.OK
+	}
+
+	// 2.4 接收方账号必须已导入且 status=active（可按系统代发选项跳过）
+	if !opts.SkipAccountCheck && s.accounts != nil {
+		active, err := s.accounts.IsActiveAccount(ctx, sdkAppID, req.To)
+		if err != nil {
+			s.log.Error("c2c account check failed", "sdk_app_id", sdkAppID, "from", fromID, "to", req.To, "err", err)
+			s.metrics.C2CSendFail.Add(1)
+			return nil, errcode.Internal
+		}
+		if !active {
+			s.metrics.C2CSendFail.Add(1)
+			return nil, errcode.C2CUserNotFound
+		}
 	}
 
 	// 2.5 黑名单拦截（S8）

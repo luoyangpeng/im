@@ -2,6 +2,7 @@ import { login } from '../../utils/im';
 
 Page({
   data: {
+    quickUsers: ['u_a', 'u_b', 'u_c'],
     // 默认值对齐 configs/config.yaml 的开发配置，开箱即可跑通
     wsUrl: 'ws://127.0.0.1:8080/ws',
     sdkAppId: '10001',

@@ -16,6 +16,9 @@
 		7A1B00000000000000000207 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000107 /* ChatView.swift */; };
 		7A1B00000000000000000208 /* ContactView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000108 /* ContactView.swift */; };
 		7A1B00000000000000000209 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000109 /* CallView.swift */; };
+		7A1B00000000000000000210 /* IMTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000110 /* IMTheme.swift */; };
+		7A1B00000000000000000211 /* IMFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000111 /* IMFormat.swift */; };
+		7A1B00000000000000000212 /* IMComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B00000000000000000112 /* IMComponents.swift */; };
 		7A1B00000000000000000015 /* SelfHostedIM in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1B00000000000000000013 /* SelfHostedIM */; };
 /* End PBXBuildFile section */
 
@@ -29,6 +32,9 @@
 		7A1B00000000000000000107 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		7A1B00000000000000000108 /* ContactView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactView.swift; sourceTree = "<group>"; };
 		7A1B00000000000000000109 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000110 /* IMTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMTheme.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000111 /* IMFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMFormat.swift; sourceTree = "<group>"; };
+		7A1B00000000000000000112 /* IMComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMComponents.swift; sourceTree = "<group>"; };
 		7A1B00000000000000000004 /* IMDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = IMDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -66,6 +72,8 @@
 			children = (
 				7A1B00000000000000000101 /* IMDemoApp.swift */,
 				7A1B00000000000000000102 /* IMStore.swift */,
+				7A1B00000000000000000110 /* IMTheme.swift */,
+				7A1B00000000000000000111 /* IMFormat.swift */,
 				7A1B00000000000000000006 /* Views */,
 			);
 			path = IMDemo;
@@ -81,6 +89,7 @@
 				7A1B00000000000000000107 /* ChatView.swift */,
 				7A1B00000000000000000108 /* ContactView.swift */,
 				7A1B00000000000000000109 /* CallView.swift */,
+				7A1B00000000000000000112 /* IMComponents.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -177,6 +186,9 @@
 				7A1B00000000000000000207 /* ChatView.swift in Sources */,
 				7A1B00000000000000000208 /* ContactView.swift in Sources */,
 				7A1B00000000000000000209 /* CallView.swift in Sources */,
+				7A1B00000000000000000210 /* IMTheme.swift in Sources */,
+				7A1B00000000000000000211 /* IMFormat.swift in Sources */,
+				7A1B00000000000000000212 /* IMComponents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

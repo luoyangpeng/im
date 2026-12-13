@@ -296,12 +296,34 @@ export const useIMStore = defineStore("im", () => {
     }
   }
 
+  // appendSelfMessage 将本端发送成功的消息写入本地列表。
+  // 服务端 push.c2c.msg 只回显到发送方其他连接，当前连接需用 ack 补齐。
+  function appendSelfMessage(msg: C2CMessage) {
+    const peer = msg.to_id;
+    const list = [...(messages.value[peer] || [])];
+    if (list.some((m) => m.msg_id === msg.msg_id)) return;
+    list.push(msg);
+    messages.value = { ...messages.value, [peer]: list };
+  }
+
   async function sendText(peer: string, text: string) {
     if (!client.value || !text.trim()) return;
-    await client.value.sendMessage({
+    const content = { text: text.trim() };
+    const res = await client.value.sendMessage({
       to: peer,
       type: MsgType.Text,
-      content: { text: text.trim() },
+      content,
+    });
+    appendSelfMessage({
+      msg_id: res.msg_id,
+      client_msg_id: "",
+      from_id: userId.value,
+      to_id: peer,
+      msg_seq: res.msg_seq,
+      msg_type: MsgType.Text,
+      content,
+      status: "normal",
+      created_at: res.created_at,
     });
   }
 
@@ -309,7 +331,7 @@ export const useIMStore = defineStore("im", () => {
     if (!client.value) return;
     const buf = await file.arrayBuffer();
     const dim = await readImageSize(file).catch(() => ({ width: 0, height: 0 }));
-    await client.value.uploadAndSendMedia({
+    const res = await client.value.uploadAndSendMedia({
       to: peer,
       msgType: MsgType.Image,
       mediaType: "image",
@@ -318,6 +340,17 @@ export const useIMStore = defineStore("im", () => {
       size: file.size,
       data: buf,
       extraMeta: dim,
+    });
+    appendSelfMessage({
+      msg_id: res.msg_id,
+      client_msg_id: "",
+      from_id: userId.value,
+      to_id: peer,
+      msg_seq: res.msg_seq,
+      msg_type: MsgType.Image,
+      content: { url: res.url, ...dim },
+      status: "normal",
+      created_at: res.created_at,
     });
   }
 

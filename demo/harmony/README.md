@@ -1,6 +1,6 @@
 # 自建 IM HarmonyOS Demo
 
-对标腾讯云 IM Demo 的 HarmonyOS 端快速跑通工程（ArkTS + ArkUI，stage 模型，API 12 / HarmonyOS 5.0.0）：登录 → 会话列表（未读角标）→ 聊天（文本/图片/漫游/撤回/已读）→ 通讯录（好友）→ 音视频通话（信令 UI）。
+对标[腾讯云 IM 体验 Demo](https://cloud.tencent.com/document/product/269/36852) / TUIKit 经典移动端 UI 的 HarmonyOS 工程（ArkTS + ArkUI，API 12）。主色 `#1C66E5`，己方气泡 `#95EC69`：登录 → 会话 → 聊天 → 通讯录 → 音视频信令。
 
 ## 跑通步骤
 
@@ -17,9 +17,10 @@
 
 ## 目录说明
 
-- `entry/src/main/ets/viewmodel/IMStore.ets`：全局状态层（`@Observed` 单例），SDK 事件桥接 ArkUI 可观测状态，含 `av.*` 通话状态机。
-- `entry/src/main/ets/pages/LoginPage.ets`：连接信息表单 + `GenerateTestUserSig` 本地签发登录（仅调试）。
-- `entry/src/main/ets/pages/MainPage.ets`：底部 Tabs（会话 / 通讯录，未读与申请角标）+ 会话列表 + 通讯录页 + 通用头像 Builder。
-- `entry/src/main/ets/pages/ChatPage.ets`：漫游加载、文本/图片发送（`PhotoViewPicker` 选图 + `uploadAndSendMedia`）、长按撤回、已读回执、音视频呼叫入口。
-- `entry/src/main/ets/pages/CallPage.ets`：通话状态机 UI（呼出/来电/通话中计时/结束），媒体为 mock Token 占位。
-- `entry/src/main/ets/entryability/EntryAbility.ets`：主入口，`onForeground` 时调用 `client.onAppForeground()`。
+- `viewmodel/IMStore.ets`：全局状态层，含发送 ack 本端补气泡与 `av.*` 通话状态机。
+- `components/ImUi.ets`：TUIKit 色板、头像与通用样式。
+- `pages/LoginPage.ets`：品牌区 + 表单 + `GenerateTestUserSig`（仅调试）。
+- `pages/MainPage.ets`：底部 Tab（会话/通讯录）+ 搜索发起 + 好友申请。
+- `pages/ChatPage.ets`：气泡聊天、工具栏图片/通话、撤回与已读。
+- `pages/CallPage.ets`：深色全屏通话 UI。
+- `entryability/EntryAbility.ets`：主入口，`onForeground` 时调用 `client.onAppForeground()`。

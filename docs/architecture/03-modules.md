@@ -94,7 +94,7 @@ UserSig_v2 = base64url("v2:" + kid + ":" + issued_at + ":" + expire_at)
 - 好友备注、分组（可选）
 - 黑名单：加入后双方 C2C 发送失败；群内可另配是否拦截 @ 或私信
 
-校验顺序（发单聊时）：黑名单 →（可选）非好友禁言策略 → 审核 → 落库。
+校验顺序（发单聊时）：接收方账号存在且 active → 黑名单 →（可选）非好友禁言策略 → 审核 → 落库。
 
 ---
 
@@ -109,7 +109,7 @@ UserSig_v2 = base64url("v2:" + kid + ":" + issued_at + ":" + expire_at)
 ### 消息生命周期
 
 ```text
-client_msg_id 去重（Redis + MySQL 唯一索引）→ 业务校验（黑名单/关系链）
+client_msg_id 去重（Redis + MySQL 唯一索引）→ 业务校验（接收方账号 / 黑名单 / 关系链）
 → 同步审核（可选）→ BeforeSendMsg 回调（可选）
 → 分配会话 msg_seq（Redis seq:c2c + MySQL 回源初始化）
 → 写入 c2c_messages（带 conv_key 与 expire_at）→ 更新双方会话与未读

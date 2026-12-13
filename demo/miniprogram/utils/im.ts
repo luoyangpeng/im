@@ -257,4 +257,42 @@ export function initialOf(id: string): string {
   return (id || '?').replace(/^u_/, '').charAt(0).toUpperCase() || '?';
 }
 
+// avatarColor 按 userId 哈希生成稳定头像底色（对齐腾讯 IM Demo 多彩头像）。
+const AVATAR_PALETTE = [
+  '#1c66e5',
+  '#07c160',
+  '#ff8f1f',
+  '#fa5151',
+  '#8a64e5',
+  '#00b8a9',
+  '#ed7b2f',
+  '#2b87db',
+];
+
+export function avatarColor(id: string): string {
+  if (!id) return AVATAR_PALETTE[0];
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
+}
+
+// formatMsgTime 为聊天页消息时间戳格式（HH:mm）。
+export function formatMsgTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// formatTimeDivider 为聊天页时间分隔条文案。
+export function formatTimeDivider(iso?: string): string {
+  if (!iso) return '';
+  const datePart = formatTime(iso);
+  if (datePart.includes(':')) return datePart;
+  return `${datePart} ${formatMsgTime(iso)}`;
+}
+
 export { sdk };

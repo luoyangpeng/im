@@ -30,6 +30,7 @@ struct RootView: View {
                 LoginView()
             }
         }
+        .tint(IMTheme.primary)
         .fullScreenCover(isPresented: callPresented) {
             CallView()
                 .environmentObject(store)

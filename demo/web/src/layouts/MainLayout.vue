@@ -1,40 +1,76 @@
 <template>
-  <el-container class="main-layout">
-    <el-aside width="220px" class="main-aside">
-      <div class="main-logo">自建 IM Demo</div>
-      <el-menu class="main-menu" :default-active="activeMenu" background-color="#20293a" text-color="#c0c8d4" active-text-color="#ffffff" router>
-        <el-menu-item index="/conversations">
-          <el-icon><ChatDotRound /></el-icon>
-          <span>会话</span>
-          <el-badge v-if="store.unreadTotal > 0" :value="store.unreadTotal" :max="99" style="margin-left: 8px" />
-        </el-menu-item>
-        <el-menu-item index="/contacts">
-          <el-icon><User /></el-icon>
-          <span>通讯录</span>
-          <el-badge v-if="store.applications.length > 0" :value="store.applications.length" :max="99" style="margin-left: 8px" />
-        </el-menu-item>
-      </el-menu>
-      <div class="main-user">
-        <span>{{ store.userId }}</span>
-        <el-button size="small" text type="danger" @click="onLogout">退出</el-button>
-      </div>
-    </el-aside>
-    <el-main class="main-content">
-      <router-view />
-    </el-main>
+  <div class="chat-layout">
+    <SideTab :active-tab="activeTab" @tab-change="onTabChange" @logout="onLogout" />
 
-    <!-- 全局来电振铃弹窗 -->
-    <el-dialog v-model="incomingVisible" title="来电" width="320px" :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" align-center>
-      <div style="text-align: center">
-        <p style="font-size: 18px; margin: 0 0 6px">{{ store.displayName(store.call.peer) }}</p>
-        <p style="color: #909399; margin: 0">邀请你进行{{ store.call.mediaType === "audio" ? "语音" : "视频" }}通话…</p>
-      </div>
-      <template #footer>
-        <el-button type="danger" :icon="Close" circle size="large" @click="onReject" />
-        <el-button type="success" :icon="Phone" circle size="large" @click="onAccept" />
+    <div class="list-panel">
+      <ConversationList
+        v-show="activeTab === 'conversations'"
+        :active-peer="activePeer"
+        @select="onSelectConv"
+        @create="onCreateChat"
+      />
+      <ContactList
+        v-show="activeTab === 'contacts'"
+        :panel="contactPanel"
+        :selected-friend="selectedFriend"
+        @select-applications="onSelectApplications"
+        @select-friend="onSelectFriend"
+      />
+    </div>
+
+    <div class="chat-panel">
+      <!-- 通话全屏 -->
+      <CallView v-if="route.name === 'call'" />
+
+      <!-- 联系人详情 -->
+      <ContactInfo
+        v-else-if="activeTab === 'contacts'"
+        :mode="contactPanel"
+        :friend-id="selectedFriend"
+        @chat="onCreateChat"
+      />
+
+      <!-- 聊天 + 设置侧栏 -->
+      <template v-else-if="activePeer">
+        <div class="detail-panel">
+          <ChatView :peer="activePeer" :key="activePeer" @toggle-setting="settingOpen = !settingOpen" />
+        </div>
+        <aside v-if="settingOpen" class="float-sidebar">
+          <ChatSetting :peer="activePeer" @close="settingOpen = false" @deleted="onConvDeleted" />
+        </aside>
       </template>
-    </el-dialog>
-  </el-container>
+
+      <!-- 空态 -->
+      <div v-else class="empty-chat">
+        <div class="empty-chat-icon">💬</div>
+        <div class="empty-chat-title">暂无会话</div>
+        <div class="empty-chat-desc">选择一个会话开始聊天</div>
+      </div>
+    </div>
+
+    <!-- 全局来电浮层 -->
+    <div v-if="incomingVisible" class="incoming-overlay">
+      <div class="incoming-card">
+        <div class="call-avatar">{{ initialOf(store.displayName(store.call.peer)) }}</div>
+        <div class="call-name">{{ store.displayName(store.call.peer) }}</div>
+        <div class="call-status">邀请你进行{{ store.call.mediaType === "audio" ? "语音" : "视频" }}通话…</div>
+        <div class="incoming-actions">
+          <div class="call-btn-wrap">
+            <button class="call-btn reject" type="button" @click="onReject">
+              <el-icon><Close /></el-icon>
+            </button>
+            <div class="call-btn-label">拒绝</div>
+          </div>
+          <div class="call-btn-wrap">
+            <button class="call-btn accept" type="button" @click="onAccept">
+              <el-icon><Phone /></el-icon>
+            </button>
+            <div class="call-btn-label">接听</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -42,35 +78,67 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { Close, Phone } from "@element-plus/icons-vue";
+import { ConversationItem } from "@im/ts-core";
+import SideTab from "@/components/SideTab.vue";
+import ConversationList from "@/components/ConversationList.vue";
+import ContactList from "@/components/ContactList.vue";
+import ContactInfo from "@/components/ContactInfo.vue";
+import ChatSetting from "@/components/ChatSetting.vue";
+import ChatView from "@/views/ChatView.vue";
+import CallView from "@/views/CallView.vue";
 import { useIMStore } from "@/stores/im";
+import { initialOf } from "@/utils/format";
 
 const store = useIMStore();
 const route = useRoute();
 const router = useRouter();
 
-const activeMenu = computed(() => (route.path.startsWith("/contacts") ? "/contacts" : "/conversations"));
+const settingOpen = ref(false);
+const contactPanel = ref<"none" | "applications" | "friend">("none");
+const selectedFriend = ref("");
+
+const activeTab = computed<"conversations" | "contacts">(() =>
+  route.path.startsWith("/contacts") ? "contacts" : "conversations"
+);
+
+const activePeer = computed(() => {
+  if (route.name === "chat") return String(route.params.peer || "");
+  return "";
+});
+
+watch(
+  () => activePeer.value,
+  () => {
+    settingOpen.value = false;
+  }
+);
+
+watch(
+  () => activeTab.value,
+  () => {
+    settingOpen.value = false;
+  }
+);
 
 const incomingVisible = ref(false);
 watch(
   () => store.call.phase,
   (phase, prev) => {
     incomingVisible.value = phase === "incoming";
-    // 主叫被接听后若不在通话页，自动跳入；来电接听由 onAccept 处理。
     if (phase === "in_call" && prev === "outgoing" && route.name !== "call") {
       router.push("/call");
     }
-    // 通话被对端终结时给出提示并返回上一页。
     if (phase === "idle" && store.call.reason) {
       ElMessage.info(store.call.reason);
       if (route.name === "call") {
-        router.back();
+        const peer = store.call.peer;
+        router.replace(peer ? `/chat/${encodeURIComponent(peer)}` : "/conversations");
       }
       store.call.reason = "";
     }
   }
 );
 
-// 被踢下线（同平台他端登录）时回到登录页。
 watch(
   () => store.loggedIn,
   (v) => {
@@ -80,6 +148,45 @@ watch(
     }
   }
 );
+
+function onTabChange(tab: "conversations" | "contacts") {
+  if (tab === "contacts") {
+    router.push("/contacts");
+  } else if (activePeer.value) {
+    router.push(`/chat/${encodeURIComponent(activePeer.value)}`);
+  } else {
+    router.push("/conversations");
+  }
+}
+
+function onSelectConv(conv: ConversationItem) {
+  if (conv.peer_id) {
+    router.push(`/chat/${encodeURIComponent(conv.peer_id)}`);
+  }
+}
+
+function onCreateChat(peer: string) {
+  if (!peer) {
+    router.push("/conversations");
+    return;
+  }
+  router.push(`/chat/${encodeURIComponent(peer)}`);
+}
+
+function onSelectApplications() {
+  contactPanel.value = "applications";
+  selectedFriend.value = "";
+}
+
+function onSelectFriend(peer: string) {
+  contactPanel.value = "friend";
+  selectedFriend.value = peer;
+}
+
+function onConvDeleted() {
+  settingOpen.value = false;
+  router.push("/conversations");
+}
 
 async function onAccept() {
   try {

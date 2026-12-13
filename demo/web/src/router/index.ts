@@ -16,10 +16,11 @@ const router = createRouter({
       component: () => import("@/layouts/MainLayout.vue"),
       children: [
         { path: "", redirect: "/conversations" },
-        { path: "conversations", name: "conversations", component: () => import("@/views/ConversationView.vue") },
-        { path: "contacts", name: "contacts", component: () => import("@/views/ContactView.vue") },
-        { path: "chat/:peer", name: "chat", component: () => import("@/views/ChatView.vue"), props: true },
-        { path: "call", name: "call", component: () => import("@/views/CallView.vue") },
+        // 子路由仅驱动 MainLayout 状态；界面由 ChatLayout 三栏结构渲染。
+        { path: "conversations", name: "conversations", component: () => import("@/views/BlankView.vue") },
+        { path: "chat/:peer", name: "chat", component: () => import("@/views/BlankView.vue"), props: true },
+        { path: "contacts", name: "contacts", component: () => import("@/views/BlankView.vue") },
+        { path: "call", name: "call", component: () => import("@/views/BlankView.vue") },
       ],
     },
   ],

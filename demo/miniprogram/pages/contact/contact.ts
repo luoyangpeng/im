@@ -1,12 +1,14 @@
-import { getClient, initialOf, off, on } from '../../utils/im';
+import { avatarColor, getClient, initialOf, off, on } from '../../utils/im';
 
 Page({
   data: {
+    showAdd: false,
     toUserId: '',
     message: '',
     adding: false,
     friends: [] as any[],
     applications: [] as any[],
+    showApplications: false,
   },
 
   onShow() {
@@ -25,6 +27,14 @@ Page({
     off('friendAdded', this.onFriendAdded);
   },
 
+  openAdd() {
+    this.setData({ showAdd: true, toUserId: '', message: '' });
+  },
+
+  closeAdd() {
+    this.setData({ showAdd: false, toUserId: '', message: '' });
+  },
+
   onToInput(e: any) {
     this.setData({ toUserId: e.detail.value });
   },
@@ -41,9 +51,21 @@ Page({
     this.loadFriends();
   },
 
+  toggleApplications() {
+    this.setData({ showApplications: !this.data.showApplications });
+  },
+
   refresh() {
     this.loadFriends();
     this.loadApplications();
+  },
+
+  decorateFriend(f: any) {
+    return {
+      ...f,
+      initial: initialOf(f.peer_id),
+      avatarColor: avatarColor(f.peer_id),
+    };
   },
 
   async loadFriends() {
@@ -52,7 +74,7 @@ Page({
     try {
       const res = await client.getFriendList(100);
       this.setData({
-        friends: (res.friends || []).map((f: any) => ({ ...f, initial: initialOf(f.peer_id) })),
+        friends: (res.friends || []).map((f: any) => this.decorateFriend(f)),
       });
     } catch (_e) {
       // 登录未完成时静默
@@ -65,7 +87,11 @@ Page({
     try {
       const res = await client.getFriendApplications('pending', 50);
       this.setData({
-        applications: (res.applications || []).map((a: any) => ({ ...a, initial: initialOf(a.from_id) })),
+        applications: (res.applications || []).map((a: any) => ({
+          ...a,
+          initial: initialOf(a.from_id),
+          avatarColor: avatarColor(a.from_id),
+        })),
       });
     } catch (_e) {
       // 登录未完成时静默
@@ -83,7 +109,7 @@ Page({
     try {
       await client.addFriend(to, (this.data.message || '').trim());
       wx.showToast({ title: '好友申请已发送', icon: 'none' });
-      this.setData({ toUserId: '', message: '' });
+      this.closeAdd();
     } catch (err: any) {
       wx.showToast({ title: `申请失败：${err && err.message ? err.message : err}`, icon: 'none' });
     } finally {
@@ -103,15 +129,26 @@ Page({
     }
   },
 
-  async onRemove(e: any) {
+  onFriendLongPress(e: any) {
     const peer = e.currentTarget.dataset.peer;
-    try {
-      await getClient().deleteFriend(peer);
-      wx.showToast({ title: '已删除好友', icon: 'none' });
-      this.loadFriends();
-    } catch (err: any) {
-      wx.showToast({ title: `删除失败：${err && err.message ? err.message : err}`, icon: 'none' });
-    }
+    wx.showActionSheet({
+      itemList: ['发消息', '删除好友'],
+      success: async (res: any) => {
+        if (res.tapIndex === 0) {
+          this.goChat({ currentTarget: { dataset: { peer } } });
+          return;
+        }
+        if (res.tapIndex === 1) {
+          try {
+            await getClient().deleteFriend(peer);
+            wx.showToast({ title: '已删除好友', icon: 'none' });
+            this.loadFriends();
+          } catch (err: any) {
+            wx.showToast({ title: `删除失败：${err && err.message ? err.message : err}`, icon: 'none' });
+          }
+        }
+      },
+    });
   },
 
   goChat(e: any) {

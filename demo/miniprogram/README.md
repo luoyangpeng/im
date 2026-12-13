@@ -1,6 +1,6 @@
 # 自建 IM 微信小程序 Demo
 
-对标腾讯云 IM Demo 的最小可跑通小程序：登录 → 会话列表（未读角标）→ 聊天（文本/图片/漫游/撤回/已读）→ 通讯录（好友）→ 音视频通话（信令 UI）。
+对标[腾讯云 IM 体验 Demo](https://cloud.tencent.com/document/product/269/36852) 移动端经典版 UI：登录 → 会话（搜索/发起/未读）→ 聊天（气泡/工具栏/通话）→ 通讯录 → 音视频信令。主色 `#1C66E5`，己方气泡 `#95EC69`。
 
 ## 跑通步骤
 
@@ -23,10 +23,10 @@
 
 ## 目录说明
 
-- `pages/login`：连接信息表单 + 本地签发 UserSig 登录（仅调试）。
-- `pages/conversation`：会话列表（`conv.list` + `push.conv.update` 实时刷新 + 未读角标）。
-- `pages/chat`：漫游加载、文本/图片发送（`uploadAndSendMedia`）、长按撤回、已读标签、音视频呼叫入口。
-- `pages/contact`：好友申请（同意/拒绝）、好友列表、按 UserID 添加好友。
-- `pages/call`：通话状态机 UI（呼出/来电/通话中计时/挂断），信令走 `av.*`，媒体为 mock Token 占位。
+- `pages/login`：品牌 Hero + 连接信息表单 + 本地签发 UserSig（仅调试）。
+- `pages/conversation`：搜索栏、`+` 发起弹层、会话列表与未读角标。
+- `pages/chat`：自定义顶栏、时间分隔、表情/图片/通话工具栏、发送 ack 本端补气泡、长按撤回。
+- `pages/contact`：「新的好友」、好友列表、添加好友弹层。
+- `pages/call`：深色全屏通话状态机（信令 `av.*`，媒体 mock Token）。
 - `utils/im.ts`：SDK 单例、事件总线、登录持久化、`av.*` 通话状态机。
 - `scripts/sync-sdk.mjs`：SDK vendor 编译脚本。

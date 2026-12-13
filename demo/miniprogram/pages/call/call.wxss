@@ -7,41 +7,48 @@
   align-items: center;
   justify-content: center;
   position: relative;
+  padding: 48rpx;
+  padding-top: calc(48rpx + env(safe-area-inset-top));
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  padding: 40rpx;
 }
 
 .call-avatar {
-  width: 180rpx;
-  height: 180rpx;
+  width: 200rpx;
+  height: 200rpx;
   border-radius: 50%;
-  background: #1f6feb;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 72rpx;
-  margin-bottom: 32rpx;
+  font-size: 80rpx;
+  font-weight: 600;
+  color: #fff;
+  margin-bottom: 36rpx;
 }
 
 .call-name {
-  font-size: 40rpx;
+  font-size: 44rpx;
+  font-weight: 600;
   margin-bottom: 12rpx;
 }
 
 .call-status {
   color: #8a94a6;
-  font-size: 26rpx;
+  font-size: 28rpx;
   margin-bottom: 12rpx;
+  text-align: center;
 }
 
 .call-timer {
-  font-size: 52rpx;
+  font-size: 56rpx;
+  font-variant-numeric: tabular-nums;
   margin-bottom: 12rpx;
 }
 
 .media-area {
-  width: 600rpx;
-  height: 420rpx;
+  width: 100%;
+  max-width: 600rpx;
+  min-height: 320rpx;
   background: #1d242f;
   border: 2rpx dashed #374151;
   border-radius: 16rpx;
@@ -51,14 +58,16 @@
   color: #6b7280;
   font-size: 24rpx;
   text-align: center;
-  padding: 0 48rpx;
-  margin: 32rpx 0 60rpx;
+  padding: 32rpx;
+  margin: 40rpx 0 80rpx;
   box-sizing: border-box;
+  line-height: 1.55;
 }
 
 .buttons {
   display: flex;
-  gap: 80rpx;
+  gap: 100rpx;
+  align-items: flex-start;
 }
 
 .btn-wrap {
@@ -68,42 +77,43 @@
 }
 
 .circle-btn {
-  width: 120rpx;
-  height: 120rpx;
+  width: 128rpx;
+  height: 128rpx;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 48rpx;
+  font-size: 52rpx;
   color: #fff;
 }
 
-.circle-btn.red {
-  background: #d54941;
-}
-
-.circle-btn.green {
+.circle-btn.accept {
   background: #2ba471;
 }
 
-.circle-btn.gray {
+.circle-btn.reject {
+  background: #e54545;
+}
+
+.circle-btn.muted {
   background: #4b5563;
 }
 
 .btn-label {
-  font-size: 22rpx;
+  font-size: 24rpx;
   color: #8a94a6;
-  margin-top: 12rpx;
+  margin-top: 16rpx;
 }
 
 .token {
   position: absolute;
-  bottom: 20rpx;
-  left: 24rpx;
-  right: 24rpx;
+  bottom: calc(24rpx + env(safe-area-inset-bottom));
+  left: 32rpx;
+  right: 32rpx;
   color: #4b5563;
   font-size: 20rpx;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: center;
 }

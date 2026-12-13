@@ -254,10 +254,34 @@ class IMViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
+    // appendSelfMessage 用 c2c.send 回执补齐本连接发送方的本地消息列表。
+    // push.c2c.msg 仅回显到其他连接，当前连接不会收到自己的下行推送。
+    private fun appendSelfMessage(msg: JSONObject) {
+        val peer = msg.optString("to_id")
+        val cur = _messages.value[peer] ?: emptyList()
+        if (cur.none { it.optString("msg_id") == msg.optString("msg_id") }) {
+            _messages.value = _messages.value + (peer to cur + msg)
+        }
+    }
+
     fun sendText(peer: String, text: String) {
-        val content = JSONObject().put("text", text)
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val content = JSONObject().put("text", trimmed)
         client?.sendC2CMessage(peer, MsgType.TEXT, content, callback = object : IMCallback<JSONObject> {
-            override fun onSuccess(data: JSONObject) {}
+            override fun onSuccess(data: JSONObject) {
+                appendSelfMessage(
+                    JSONObject()
+                        .put("msg_id", data.optString("msg_id"))
+                        .put("from_id", _userId.value)
+                        .put("to_id", peer)
+                        .put("msg_seq", data.optLong("msg_seq"))
+                        .put("msg_type", MsgType.TEXT)
+                        .put("content", content)
+                        .put("status", "normal")
+                        .put("created_at", data.optString("created_at"))
+                )
+            }
 
             override fun onError(code: Int, message: String) {
                 _event.value = UiEvent("发送失败：[$code] $message")
@@ -269,7 +293,23 @@ class IMViewModel(app: Application) : AndroidViewModel(app) {
         client?.uploadAndSendMedia(
             peer, MsgType.IMAGE, "image", filename, mime, bytes,
             callback = object : IMCallback<JSONObject> {
-                override fun onSuccess(data: JSONObject) {}
+                override fun onSuccess(data: JSONObject) {
+                    val content = JSONObject()
+                        .put("url", data.optString("url"))
+                        .put("mime", mime)
+                        .put("size", bytes.size)
+                    appendSelfMessage(
+                        JSONObject()
+                            .put("msg_id", data.optString("msg_id"))
+                            .put("from_id", _userId.value)
+                            .put("to_id", peer)
+                            .put("msg_seq", data.optLong("msg_seq"))
+                            .put("msg_type", MsgType.IMAGE)
+                            .put("content", content)
+                            .put("status", "normal")
+                            .put("created_at", data.optString("created_at"))
+                    )
+                }
 
                 override fun onError(code: Int, message: String) {
                     _event.value = UiEvent("图片发送失败：[$code] $message")

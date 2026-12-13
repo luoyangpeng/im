@@ -20,6 +20,21 @@ func (s stubRelationChecker) IsBlocked(_ context.Context, _, _, _ string) (bool,
 	return s.blocked, nil
 }
 
+type stubAccountChecker struct {
+	active map[string]bool
+	err    error
+}
+
+func (s stubAccountChecker) IsActiveAccount(_ context.Context, _, userID string) (bool, error) {
+	if s.err != nil {
+		return false, s.err
+	}
+	if s.active == nil {
+		return false, nil
+	}
+	return s.active[userID], nil
+}
+
 type stubBeforeHook struct {
 	decision *BeforeSendDecision
 }
@@ -67,6 +82,33 @@ func TestSendRichMediaAndCustom(t *testing.T) {
 				t.Fatalf("got code=%d, want %d", code, tc.want)
 			}
 		})
+	}
+}
+
+func TestSendAccountNotFound(t *testing.T) {
+	cfg := config.Default()
+	cfg.Auth.Secrets = map[string]string{"10001": "secret"}
+	store := newMemStore()
+	svc := New(cfg, store, &memPusher{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), &metrics.Counters{})
+	svc.SetAccountChecker(stubAccountChecker{active: map[string]bool{"u_b": false}})
+
+	raw, _ := json.Marshal(SendReq{To: "u_missing", Type: MsgText, Content: map[string]any{"text": "hi"}, ClientMsgID: "c_missing"})
+	if _, code := svc.Send(context.Background(), "10001", "u_a", raw); code != errcode.C2CUserNotFound {
+		t.Fatalf("missing account code=%d, want %d", code, errcode.C2CUserNotFound)
+	}
+
+	svc.SetAccountChecker(stubAccountChecker{active: map[string]bool{"u_b": true}})
+	rawOK, _ := json.Marshal(SendReq{To: "u_b", Type: MsgText, Content: map[string]any{"text": "hi"}, ClientMsgID: "c_ok"})
+	if _, code := svc.Send(context.Background(), "10001", "u_a", rawOK); code != errcode.OK {
+		t.Fatalf("active account code=%d, want %d", code, errcode.OK)
+	}
+
+	// 系统代发可跳过账号校验（如特殊桥接场景）
+	resp, code := svc.SendSystem(context.Background(), "10001", "u_a", SendReq{
+		To: "u_ghost", Type: MsgText, Content: map[string]any{"text": "sys"}, ClientMsgID: "c_sys",
+	}, SystemSendOptions{SkipAccountCheck: true})
+	if code != errcode.OK || resp == nil {
+		t.Fatalf("skip account check code=%d resp=%v", code, resp)
 	}
 }
 

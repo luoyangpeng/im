@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 通话页：呼出 / 来电 / 通话中 / 结束四态 UI；信令走 av.*，媒体为 mock Token 占位。
+// 通话页：深色全屏，呼出 / 来电 / 通话中 / 结束四态（信令演示，媒体为 mock Token）。
 struct CallView: View {
     @EnvironmentObject var store: IMStore
     @State private var now = Date()
@@ -10,59 +10,39 @@ struct CallView: View {
     var body: some View {
         let call = store.call
         ZStack {
-            Color(red: 0x14 / 255, green: 0x18 / 255, blue: 0x1F / 255).ignoresSafeArea()
+            IMTheme.callBackground.ignoresSafeArea()
             VStack(spacing: 16) {
-                AvatarView(initial: ConversationView.initialOf(call.peer), size: 96)
+                callAvatar(call.peer)
                 Text(call.peer)
-                    .font(.title)
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(.white)
 
                 statusView(call)
 
-                Text("信令演示环境：媒体房 Token 为服务端 mock（room_id: \(call.roomID.isEmpty ? "—" : call.roomID)）。接入真实 RTC 后，此处渲染本地/远端画面，并用该 Token 进房。")
-                    .font(.caption)
-                    .foregroundStyle(Color(.systemGray))
-                    .multilineTextAlignment(.center)
-                    .padding()
-                    .frame(maxWidth: .infinity, minHeight: 180)
-                    .background(Color(red: 0x1D / 255, green: 0x24 / 255, blue: 0x2F / 255), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.darkGray), style: StrokeStyle(lineWidth: 1, dash: [6])))
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
+                mediaPlaceholder
 
-                HStack(spacing: 48) {
-                    switch call.phase {
-                    case .outgoing:
-                        CircleButton(symbol: "xmark", label: "取消", color: .red) {
-                            store.cancelCall()
-                        }
-                    case .incoming:
-                        CircleButton(symbol: "xmark", label: "拒绝", color: .red) {
-                            store.rejectCall()
-                        }
-                        CircleButton(symbol: "checkmark", label: "接听", color: .green) {
-                            store.acceptCall()
-                        }
-                    case .inCall:
-                        CircleButton(symbol: "xmark", label: "挂断", color: .red) {
-                            store.hangupCall()
-                        }
-                    case .ended:
-                        Button("返回") { store.dismissCall() }
-                            .buttonStyle(.borderedProminent)
-                    case .idle:
-                        EmptyView()
-                    }
-                }
+                actionButtons(call)
 
-                Text("call_id: \(call.callID.isEmpty ? "—" : call.callID) · token: \(call.token.isEmpty ? "—" : call.token)")
-                    .font(.caption2)
-                    .foregroundStyle(Color(.darkGray))
+                Text("call_id: \(call.callID.isEmpty ? "—" : call.callID)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(red: 0x4B / 255, green: 0x56 / 255, blue: 0x63 / 255))
                     .lineLimit(1)
                     .padding(.horizontal, 24)
             }
+            .padding(.top, 40)
         }
         .onReceive(timer) { now = $0 }
+    }
+
+    private func callAvatar(_ userID: String) -> some View {
+        ZStack {
+            Circle()
+                .fill(IMTheme.primary)
+                .frame(width: 96, height: 96)
+            Text(IMFormat.initialOf(userID))
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(.white)
+        }
     }
 
     @ViewBuilder
@@ -70,24 +50,79 @@ struct CallView: View {
         switch call.phase {
         case .outgoing:
             Text("正在等待对方接听（\(call.mediaType == "audio" ? "语音" : "视频")通话）…")
-                .foregroundStyle(Color(.systemGray))
+                .foregroundStyle(IMTheme.callMutedText)
+                .font(.system(size: 14))
         case .incoming:
             Text("邀请你进行\(call.mediaType == "audio" ? "语音" : "视频")通话…")
-                .foregroundStyle(Color(.systemGray))
+                .foregroundStyle(IMTheme.callMutedText)
+                .font(.system(size: 14))
         case .inCall:
             VStack(spacing: 8) {
                 Text(durationText(call))
-                    .font(.system(size: 40, weight: .medium, design: .monospaced))
+                    .font(.system(size: 32, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white)
                 Text("通话中（\(call.mediaType == "audio" ? "语音" : "视频")）")
-                    .foregroundStyle(Color(.systemGray))
+                    .foregroundStyle(IMTheme.callMutedText)
+                    .font(.system(size: 14))
             }
         case .ended:
             Text("通话已结束\(call.reason.isEmpty ? "" : "：\(call.reason)")")
-                .foregroundStyle(Color(.systemGray))
+                .foregroundStyle(IMTheme.callMutedText)
+                .font(.system(size: 14))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
         case .idle:
             EmptyView()
         }
+    }
+
+    private var mediaPlaceholder: some View {
+        Text("信令演示环境：媒体房 Token 为服务端 mock。接入真实 RTC 后，此处渲染本地/远端画面。")
+            .font(.system(size: 13))
+            .foregroundStyle(Color(red: 0x6B / 255, green: 0x72 / 255, blue: 0x80 / 255))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, minHeight: 160)
+            .background(IMTheme.callPanel, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color(red: 0x37 / 255, green: 0x41 / 255, blue: 0x51 / 255), style: StrokeStyle(lineWidth: 1, dash: [6]))
+            )
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private func actionButtons(_ call: CallInfo) -> some View {
+        HStack(spacing: 48) {
+            switch call.phase {
+            case .outgoing:
+                CallCircleButton(symbol: "phone.down.fill", label: "取消", color: IMTheme.danger) {
+                    store.cancelCall()
+                }
+            case .incoming:
+                CallCircleButton(symbol: "phone.down.fill", label: "拒绝", color: IMTheme.danger) {
+                    store.rejectCall()
+                }
+                CallCircleButton(symbol: "phone.fill", label: "接听", color: IMTheme.success) {
+                    store.acceptCall()
+                }
+            case .inCall:
+                CallCircleButton(symbol: "phone.down.fill", label: "挂断", color: IMTheme.danger) {
+                    store.hangupCall()
+                }
+            case .ended:
+                Button("返回") { store.dismissCall() }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 40)
+                    .padding(.vertical, 12)
+                    .background(IMTheme.primary, in: Capsule())
+            case .idle:
+                EmptyView()
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func durationText(_ call: CallInfo) -> String {
@@ -102,8 +137,8 @@ struct CallView: View {
     }
 }
 
-// CircleButton 为通话页圆形操作按钮（接听 / 拒绝 / 挂断 / 取消）。
-struct CircleButton: View {
+// CallCircleButton 通话页圆形操作按钮。
+struct CallCircleButton: View {
     let symbol: String
     let label: String
     let color: Color
@@ -113,14 +148,14 @@ struct CircleButton: View {
         VStack(spacing: 8) {
             Button(action: action) {
                 Image(systemName: symbol)
-                    .font(.title2)
+                    .font(.system(size: 24))
                     .foregroundStyle(.white)
                     .frame(width: 64, height: 64)
                     .background(color, in: Circle())
             }
             Text(label)
-                .font(.caption)
-                .foregroundStyle(Color(.systemGray))
+                .font(.system(size: 12))
+                .foregroundStyle(IMTheme.callMutedText)
         }
     }
 }

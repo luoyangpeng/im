@@ -249,7 +249,18 @@ class SelfHostedIMClient(
                                         .put("object_key", objectKey)
                                         .put("mime", mime)
                                         .put("size", bytes.size)
-                                    sendC2CMessage(to, msgType, content, callback = callback)
+                                    // 回执合并媒体 url，便于发送方当前连接本地展示（与 ts-core uploadAndSendMedia 一致）
+                                    sendC2CMessage(to, msgType, content, callback = object : IMCallback<JSONObject> {
+                                        override fun onSuccess(data: JSONObject) {
+                                            callback.onSuccess(
+                                                data.put("url", fin.optString("url"))
+                                            )
+                                        }
+
+                                        override fun onError(code: Int, message: String) {
+                                            callback.onError(code, message)
+                                        }
+                                    })
                                 }
 
                                 override fun onError(code: Int, message: String) {

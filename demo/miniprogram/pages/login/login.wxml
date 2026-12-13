@@ -1,32 +1,58 @@
-<view class="page">
-  <view class="title">自建 IM 小程序 Demo</view>
-  <view class="subtitle">快速跑通单聊 / 会话 / 好友 / 音视频信令</view>
-
-  <view class="quick">
-    快捷账号：
-    <text class="quick-id" wx:for="{{['u_a', 'u_b', 'u_c']}}" wx:key="*this" data-id="{{item}}" bindtap="onPickUser">{{item}}</text>
-  </view>
-
-  <view class="form">
-    <view class="form-item">
-      <text class="label">WS 地址</text>
-      <input class="input" value="{{wsUrl}}" placeholder="ws://127.0.0.1:8080/ws" bindinput="onInput" data-field="wsUrl" />
-    </view>
-    <view class="form-item">
-      <text class="label">SDKAppID</text>
-      <input class="input" value="{{sdkAppId}}" placeholder="10001" bindinput="onInput" data-field="sdkAppId" />
-    </view>
-    <view class="form-item">
-      <text class="label">UserID</text>
-      <input class="input" value="{{userId}}" placeholder="u_a" bindinput="onInput" data-field="userId" />
-    </view>
-    <view class="form-item">
-      <text class="label">测试密钥</text>
-      <input class="input" value="{{secret}}" password placeholder="dev_secret_change_me" bindinput="onInput" data-field="secret" />
+<view class="login-page">
+  <view class="login-hero">
+    <view class="login-brand">自建 IM</view>
+    <view class="login-hero-desc">对标腾讯云 Chat UIKit 体验：会话、单聊、联系人与音视频信令，开箱即可互发消息。</view>
+    <view class="login-steps">
+      <view class="step-item">
+        <text class="step-num">1</text>
+        <text class="step-text">用快捷账号登录（如 u_a），再开模拟器登录 u_b</text>
+      </view>
+      <view class="step-item">
+        <text class="step-num">2</text>
+        <text class="step-text">会话列表点 + 发起会话，体验文本 / 图片 / 撤回 / 已读</text>
+      </view>
+      <view class="step-item">
+        <text class="step-num">3</text>
+        <text class="step-text">通讯录互加好友；聊天栏可发起语音 / 视频通话信令</text>
+      </view>
     </view>
   </view>
 
-  <view class="warn">测试密钥仅用于本地调试签发 UserSig，生产环境必须由业务服务端签发</view>
+  <view class="login-panel">
+    <view class="login-title">登录</view>
+    <view class="login-subtitle">本地签发测试 UserSig，仅用于联调（生产须由业务服务端签发）</view>
 
-  <button class="btn-primary login-btn" loading="{{loading}}" bindtap="onLogin">登录</button>
+    <view class="login-quick">
+      <text class="quick-label">快捷账号：</text>
+      <text
+        class="quick-id"
+        wx:for="{{quickUsers}}"
+        wx:key="*this"
+        data-id="{{item}}"
+        bindtap="onPickUser"
+      >{{item}}</text>
+    </view>
+
+    <view class="form">
+      <view class="form-item">
+        <text class="label">WS 地址</text>
+        <input class="input" value="{{wsUrl}}" placeholder="ws://127.0.0.1:8080/ws" bindinput="onInput" data-field="wsUrl" />
+      </view>
+      <view class="form-item">
+        <text class="label">SDKAppID</text>
+        <input class="input" value="{{sdkAppId}}" placeholder="10001" bindinput="onInput" data-field="sdkAppId" />
+      </view>
+      <view class="form-item">
+        <text class="label">UserID</text>
+        <input class="input" value="{{userId}}" placeholder="u_a" bindinput="onInput" data-field="userId" />
+      </view>
+      <view class="form-item">
+        <text class="label">测试密钥</text>
+        <input class="input" value="{{secret}}" password placeholder="dev_secret_change_me" bindinput="onInput" data-field="secret" />
+      </view>
+    </view>
+
+    <view class="warn">测试密钥仅用于本地调试签发 UserSig，生产环境必须由业务服务端签发</view>
+    <button class="btn-primary login-btn" loading="{{loading}}" bindtap="onLogin">登录</button>
+  </view>
 </view>

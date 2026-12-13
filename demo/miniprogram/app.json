@@ -7,14 +7,16 @@
     "pages/call/call"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#20293a",
-    "navigationBarTitleText": "自建 IM Demo",
-    "navigationBarTextStyle": "white",
-    "backgroundColor": "#f3f5f7"
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTitleText": "自建 IM",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f0f2f5"
   },
   "tabBar": {
-    "color": "#8a94a6",
-    "selectedColor": "#1f6feb",
+    "color": "#00000066",
+    "selectedColor": "#1C66E5",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
     "list": [
       { "pagePath": "pages/conversation/conversation", "text": "会话" },
       { "pagePath": "pages/contact/contact", "text": "通讯录" }

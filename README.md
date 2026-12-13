@@ -84,7 +84,7 @@ Compose 内 `im` 服务通过环境变量覆盖 MySQL/Redis 地址。
 {"ver":1,"cmd":"auth.login","req_id":"1","sdk_app_id":"10001","body":{"user_id":"u_a","user_sig":"...","platform":"web","device_id":"d1"}}
 ```
 
-发消息：
+发消息（接收方须已通过 Admin `POST /v1/admin/accounts/import` 导入且 `active`，否则返回 `2009`）：
 
 ```json
 {"ver":1,"cmd":"c2c.send","req_id":"2","sdk_app_id":"10001","body":{"to":"u_b","type":1,"content":{"text":"hi"},"client_msg_id":"c1"}}

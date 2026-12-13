@@ -1,9 +1,10 @@
-import { acceptCall, cancelCall, hangupCall, initialOf, off, on, rejectCall } from '../../utils/im';
+import { acceptCall, avatarColor, cancelCall, hangupCall, initialOf, off, on, rejectCall } from '../../utils/im';
 
 Page({
   data: {
     call: {} as any,
     initial: '?',
+    avatarColor: '#1c66e5',
     durationText: '00:00',
   },
 
@@ -24,10 +25,14 @@ Page({
     this.syncFromGlobal();
   },
 
-  // syncFromGlobal 以 globalData.call 为准渲染；通话被对端终结时提示并返回
   syncFromGlobal() {
     const call = getApp().globalData.call;
-    this.setData({ call, initial: initialOf(call.peer || '') });
+    const peer = call.peer || '';
+    this.setData({
+      call,
+      initial: initialOf(peer),
+      avatarColor: avatarColor(peer),
+    });
     if (call.phase === 'idle' && call.reason) {
       wx.showToast({ title: call.reason, icon: 'none' });
       getApp().globalData.call = { ...call, reason: '' };

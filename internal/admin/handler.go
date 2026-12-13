@@ -509,6 +509,7 @@ func (h *Handler) handleSendC2C(w http.ResponseWriter, r *http.Request, sdkAppID
 		ClientMsgID        string         `json:"client_msg_id"`
 		SkipBeforeCallback bool           `json:"skip_before_callback"`
 		SkipBlacklist      bool           `json:"skip_blacklist"`
+		SkipAccountCheck   bool           `json:"skip_account_check"`
 	}
 	if err := json.Unmarshal(rawBody, &req); err != nil || strings.TrimSpace(req.From) == "" || strings.Contains(req.From, ":") {
 		h.metrics.AdminReqFail.Add(1)
@@ -525,6 +526,7 @@ func (h *Handler) handleSendC2C(w http.ResponseWriter, r *http.Request, sdkAppID
 		ClientMsgID: req.ClientMsgID,
 	}, c2c.SystemSendOptions{
 		SkipBlacklist:      req.SkipBlacklist,
+		SkipAccountCheck:   req.SkipAccountCheck,
 		SkipBeforeCallback: req.SkipBeforeCallback,
 	})
 	if code != errcode.OK {
@@ -545,6 +547,7 @@ func (h *Handler) handleBatchSendC2C(w http.ResponseWriter, r *http.Request, sdk
 		ClientMsgPrefix    string         `json:"client_msg_prefix"`
 		SkipBeforeCallback bool           `json:"skip_before_callback"`
 		SkipBlacklist      bool           `json:"skip_blacklist"`
+		SkipAccountCheck   bool           `json:"skip_account_check"`
 	}
 	if err := json.Unmarshal(rawBody, &req); err != nil || req.From == "" || len(req.ToList) == 0 || len(req.ToList) > maxBatchSendSize {
 		h.metrics.AdminReqFail.Add(1)
@@ -569,6 +572,7 @@ func (h *Handler) handleBatchSendC2C(w http.ResponseWriter, r *http.Request, sdk
 			ClientMsgID: prefix + "_" + to,
 		}, c2c.SystemSendOptions{
 			SkipBlacklist:      req.SkipBlacklist,
+			SkipAccountCheck:   req.SkipAccountCheck,
 			SkipBeforeCallback: req.SkipBeforeCallback,
 		})
 		ir := itemRes{To: to, Code: code}

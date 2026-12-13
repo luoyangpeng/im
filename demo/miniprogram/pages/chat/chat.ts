@@ -1,7 +1,32 @@
-import { convIdOf, formatTime, getClient, initialOf, off, on, startCall as startAVCall } from '../../utils/im';
+import {
+  avatarColor,
+  convIdOf,
+  formatTimeDivider,
+  getClient,
+  initialOf,
+  off,
+  on,
+  startCall as startAVCall,
+} from '../../utils/im';
+
+// 聊天页常用表情（与 Web Demo 一致）
+const EMOJIS = [
+  '😀', '😁', '😂', '🤣', '😃', '😄', '😅', '😆', '😉', '😊',
+  '😋', '😎', '😍', '😘', '🥰', '😗', '🙂', '🤗', '🤩', '🤔',
+  '🤨', '😐', '😑', '😶', '🙄', '😏', '😣', '😥', '😮', '🤐',
+  '😯', '😪', '😫', '🥱', '😴', '😌', '😛', '😜', '😝', '🤤',
+  '😒', '😓', '😔', '😕', '🙃', '🤑', '😲', '☹️', '🙁', '😖',
+  '😞', '😟', '😤', '😢', '😭', '😦', '😧', '😨', '😩', '🤯',
+  '😬', '😰', '😱', '🥵', '🥶', '😳', '🤪', '😵', '😡', '😠',
+  '🤬', '😷', '🤒', '🤕', '🤢', '🤮', '🥴', '😇', '🥳', '🥺',
+  '🤠', '🤡', '🤥', '🤫', '🤭', '🧐', '🤓', '😈', '👿', '👍',
+  '👎', '👏', '🙏', '💪', '❤️', '💔', '🔥', '⭐', '🎉', '💯',
+];
 
 Page({
   data: {
+    statusBarHeight: 20,
+    navBarHeight: 64,
     peer: '',
     messages: [] as any[],
     peerReadSeq: 0,
@@ -9,13 +34,22 @@ Page({
     loadingRoam: false,
     draft: '',
     anchorId: '',
+    emojiOpen: false,
+    emojis: EMOJIS,
+    sending: false,
+    canSend: false,
   },
 
   onLoad(query: any) {
+    const sys = wx.getSystemInfoSync();
+    const statusBarHeight = sys.statusBarHeight || 20;
     const peer = decodeURIComponent(query.peer || '');
     getApp().globalData.activePeer = peer;
-    this.setData({ peer });
-    wx.setNavigationBarTitle({ title: peer });
+    this.setData({
+      statusBarHeight,
+      navBarHeight: statusBarHeight + 44,
+      peer,
+    });
     this.init();
   },
 
@@ -26,7 +60,38 @@ Page({
     off('read', this.onRead);
   },
 
-  // init 拉取漫游首屏、读取会话已读游标并订阅实时事件
+  goBack() {
+    const pages = getCurrentPages();
+    if (pages.length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: '/pages/conversation/conversation' });
+    }
+  },
+
+  onMore() {
+    const peer = this.data.peer;
+    wx.showActionSheet({
+      itemList: ['查看 UserID', '清空草稿'],
+      success: (res: any) => {
+        if (res.tapIndex === 0) {
+          wx.showModal({ title: '会话对象', content: peer, showCancel: false });
+        } else if (res.tapIndex === 1) {
+          this.setData({ draft: '' });
+        }
+      },
+    });
+  },
+
+  toggleEmoji() {
+    this.setData({ emojiOpen: !this.data.emojiOpen });
+  },
+
+  insertEmoji(e: any) {
+    const emoji = e.currentTarget.dataset.emoji;
+    this.setData({ draft: (this.data.draft || '') + emoji });
+  },
+
   async init() {
     on('message', this.onMessage);
     on('revoke', this.onRevoke);
@@ -52,13 +117,19 @@ Page({
   },
 
   onRead(e: any) {
-    // 服务端 push.c2c.read 中 from_id 即阅读者
     if (e.from_id === this.data.peer) {
       this.setData({ peerReadSeq: e.read_seq, messages: this.decorate(this.data.messages) });
     }
   },
 
-  // loadOlder 向更老方向翻页拉取漫游消息
+  shouldShowDivider(list: any[], idx: number): boolean {
+    if (idx === 0) return true;
+    const prev = list[idx - 1];
+    const cur = list[idx];
+    if (!prev?.created_at || !cur?.created_at) return false;
+    return Math.abs(new Date(cur.created_at).getTime() - new Date(prev.created_at).getTime()) > 5 * 60 * 1000;
+  },
+
   async loadOlder() {
     const client = getClient();
     if (!client || this.data.loadingRoam) return;
@@ -74,7 +145,6 @@ Page({
       const older = [...(res.messages || [])].reverse();
       this.appendMessages(older, true);
       this.setData({ roamDone: !res.has_more });
-      // 首屏时同步对端已读游标
       if (!first) {
         await this.syncPeerReadSeq();
       }
@@ -99,7 +169,6 @@ Page({
     }
   },
 
-  // appendMessages 合并消息（去重），prepend 用于加载更老历史
   appendMessages(list: any[], prepend = false) {
     const seen = new Set(this.data.messages.map((m: any) => m.msg_id));
     const fresh = list.filter((m: any) => !seen.has(m.msg_id));
@@ -108,21 +177,25 @@ Page({
     this.scrollToLast();
   },
 
-  // decorate 补充展示字段（头像字母 / 时间 / 最后一条己方消息已读标签）
   decorate(list: any[]): any[] {
     const selfId = getApp().globalData.userId;
     let lastSelfIdx = -1;
     list.forEach((m: any, i: number) => {
       if (m.from_id === selfId && m.status !== 'revoked') lastSelfIdx = i;
     });
-    return list.map((m: any, i: number) => ({
-      ...m,
-      self: m.from_id === selfId,
-      initial: initialOf(m.from_id),
-      timeText: formatTime(m.created_at),
-      isLastSelf: i === lastSelfIdx,
-      readLabel: m.msg_seq <= this.data.peerReadSeq ? '已读' : '未读',
-    }));
+    return list.map((m: any, i: number) => {
+      const showDivider = this.shouldShowDivider(list, i);
+      return {
+        ...m,
+        self: m.from_id === selfId,
+        initial: initialOf(m.from_id),
+        avatarColor: avatarColor(m.from_id),
+        isLastSelf: i === lastSelfIdx,
+        readLabel: m.msg_seq <= this.data.peerReadSeq ? '已读' : '未读',
+        showDivider,
+        dividerText: showDivider ? formatTimeDivider(m.created_at) : '',
+      };
+    });
   },
 
   scrollToLast() {
@@ -134,25 +207,47 @@ Page({
   },
 
   onDraft(e: any) {
-    this.setData({ draft: e.detail.value });
+    const draft = e.detail.value;
+    this.setData({ draft, canSend: !!(draft && String(draft).trim()) });
   },
 
   async onSend() {
     const client = getClient();
     const text = (this.data.draft || '').trim();
-    if (!client || !text) return;
-    this.setData({ draft: '' });
+    if (!client || !text || this.data.sending) return;
+    const peer = this.data.peer;
+    const selfId = getApp().globalData.userId;
+    this.setData({ draft: '', canSend: false, emojiOpen: false, sending: true });
     try {
-      await client.sendMessage({ to: this.data.peer, type: 1, content: { text } });
+      const content = { text };
+      const res = await client.sendMessage({ to: peer, type: 1, content });
+      // 服务端不向发送连接推 push.c2c.msg，需用 send 回包补齐本端气泡
+      this.appendMessages([
+        {
+          msg_id: res.msg_id,
+          client_msg_id: '',
+          from_id: selfId,
+          to_id: peer,
+          msg_seq: res.msg_seq,
+          msg_type: 1,
+          content,
+          status: 'normal',
+          created_at: res.created_at,
+        },
+      ]);
     } catch (err: any) {
       wx.showToast({ title: `发送失败：${err && err.message ? err.message : err}`, icon: 'none' });
+      this.setData({ draft: text, canSend: true });
+    } finally {
+      this.setData({ sending: false });
     }
   },
 
-  // chooseImage 选图并走 media.prepare -> 直传 -> media.finish -> c2c.send 全链路
   chooseImage() {
     const client = getClient();
     if (!client) return;
+    const peer = this.data.peer;
+    const selfId = getApp().globalData.userId;
     wx.chooseMedia({
       count: 1,
       mediaType: ['image'],
@@ -160,8 +255,8 @@ Page({
         const file = res.tempFiles[0];
         try {
           const data = wx.getFileSystemManager().readFileSync(file.tempFilePath);
-          await client.uploadAndSendMedia({
-            to: this.data.peer,
+          const sendRes = await client.uploadAndSendMedia({
+            to: peer,
             msgType: 2,
             mediaType: 'image',
             filename: `image_${Date.now()}.jpg`,
@@ -170,6 +265,18 @@ Page({
             data,
             extraMeta: {},
           });
+          this.appendMessages([
+            {
+              msg_id: sendRes.msg_id,
+              from_id: selfId,
+              to_id: peer,
+              msg_seq: sendRes.msg_seq,
+              msg_type: 2,
+              content: { url: sendRes.url },
+              status: 'normal',
+              created_at: sendRes.created_at,
+            },
+          ]);
         } catch (err: any) {
           wx.showToast({ title: `图片发送失败：${err && err.message ? err.message : err}`, icon: 'none' });
         }
@@ -181,7 +288,6 @@ Page({
     wx.previewImage({ urls: [e.currentTarget.dataset.url] });
   },
 
-  // onLongPress 长按己方消息弹出撤回操作
   onLongPress(e: any) {
     const msg = e.currentTarget.dataset.msg;
     if (!msg || !msg.self || msg.status === 'revoked') return;
@@ -199,7 +305,6 @@ Page({
     });
   },
 
-  // markRead 上报已读游标并清零会话未读
   async markRead() {
     const client = getClient();
     if (!client) return;

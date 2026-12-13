@@ -28,6 +28,7 @@ const (
 	C2CRevokeDenied     = 2006 // 非消息发送方，无权撤回
 	C2CBlocked          = 2007 // 双方存在黑名单关系，禁止发送单聊消息
 	C2CCallbackRejected = 2008 // 发前回调拒绝发送
+	C2CUserNotFound     = 2009 // 接收方账号未导入或不存在，或状态非 active
 
 	// 群聊 2100–2199
 	GroupInvalidParam        = 2101 // 群请求参数缺失、格式错误或超限
@@ -141,6 +142,8 @@ func Message(code int) string {
 		return "blocked by blacklist"
 	case C2CCallbackRejected:
 		return "rejected by before-send callback"
+	case C2CUserNotFound:
+		return "c2c peer account not found or inactive"
 	case GroupInvalidParam:
 		return "invalid group param"
 	case GroupNotFound:

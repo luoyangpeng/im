@@ -1,34 +1,92 @@
-<view class="page">
-  <view class="chat-header">
-    <text class="chat-title">{{peer}}</text>
-    <view class="chat-actions">
-      <text class="call-btn" data-type="audio" bindtap="startCall">📞 语音</text>
-      <text class="call-btn" data-type="video" bindtap="startCall">📹 视频</text>
+<view class="page" style="padding-top: {{navBarHeight}}px">
+  <view class="custom-nav" style="padding-top: {{statusBarHeight}}px; height: {{navBarHeight}}px">
+    <view class="nav-inner">
+      <view class="nav-back" bindtap="goBack">‹</view>
+      <text class="nav-title">{{peer}}</text>
+      <view class="nav-actions">
+        <text class="nav-icon" data-type="audio" bindtap="startCall">📞</text>
+        <text class="nav-icon" data-type="video" bindtap="startCall">📹</text>
+        <text class="nav-icon" bindtap="onMore">⋯</text>
+      </view>
     </view>
   </view>
 
-  <scroll-view class="msg-list" scroll-y scroll-into-view="{{anchorId}}" scroll-with-animation="false">
-    <view wx:if="{{!roamDone}}" class="load-more" bindtap="loadOlder">{{loadingRoam ? '加载中…' : '加载更多历史消息'}}</view>
+  <scroll-view
+    class="msg-list"
+    scroll-y
+    scroll-into-view="{{anchorId}}"
+    scroll-with-animation="{{false}}"
+  >
+    <view wx:if="{{!roamDone}}" class="load-more" bindtap="loadOlder">
+      {{loadingRoam ? '加载中…' : '加载更多历史消息'}}
+    </view>
+    <view wx:elif="{{messages.length > 0}}" class="load-more done">—— 已加载全部 ——</view>
 
-    <view wx:for="{{messages}}" wx:key="msg_id" id="m{{item.msg_seq}}" class="msg-row {{item.self ? 'self' : ''}}">
-      <view class="msg-avatar {{item.self ? '' : 'peer'}}">{{item.initial}}</view>
-      <view class="msg-body">
-        <view wx:if="{{item.status === 'revoked'}}" class="bubble revoked">消息已撤回</view>
-        <view wx:elif="{{item.msg_type === 2}}" class="bubble image" bindlongpress="onLongPress" data-msg="{{item}}">
-          <image src="{{item.content.url}}" mode="widthFix" class="msg-image" data-url="{{item.content.url}}" bindtap="previewImage" />
-        </view>
-        <view wx:else class="bubble" bindlongpress="onLongPress" data-msg="{{item}}">{{item.content.text}}</view>
-        <view class="msg-meta">
-          <text>{{item.timeText}}</text>
-          <text wx:if="{{item.self && item.isLastSelf}}" class="read-label">{{item.readLabel}}</text>
+    <block wx:for="{{messages}}" wx:key="msg_id">
+      <view wx:if="{{item.showDivider}}" class="time-divider">
+        <text>{{item.dividerText}}</text>
+      </view>
+      <view id="m{{item.msg_seq}}" class="msg-row {{item.self ? 'self' : ''}}">
+        <view class="im-avatar sm" style="background: {{item.avatarColor}}">{{item.initial}}</view>
+        <view class="msg-body">
+          <view wx:if="{{item.status === 'revoked'}}" class="bubble revoked">消息已撤回</view>
+          <view
+            wx:elif="{{item.msg_type === 2}}"
+            class="bubble image"
+            bindlongpress="onLongPress"
+            data-msg="{{item}}"
+          >
+            <image
+              src="{{item.content.url}}"
+              mode="widthFix"
+              class="msg-image"
+              data-url="{{item.content.url}}"
+              bindtap="previewImage"
+            />
+          </view>
+          <view wx:else class="bubble" bindlongpress="onLongPress" data-msg="{{item}}">
+            <text>{{item.content.text}}</text>
+          </view>
+          <view class="msg-meta">
+            <text wx:if="{{item.self && item.isLastSelf}}" class="read-label">{{item.readLabel}}</text>
+          </view>
         </view>
       </view>
-    </view>
+    </block>
   </scroll-view>
 
-  <view class="input-bar">
-    <text class="tool" bindtap="chooseImage">🖼</text>
-    <input class="msg-input" value="{{draft}}" placeholder="输入消息" confirm-type="send" bindinput="onDraft" bindconfirm="onSend" />
-    <button class="btn-primary send-btn" size="mini" disabled="{{!draft}}" bindtap="onSend">发送</button>
+  <view class="input-panel">
+    <view wx:if="{{emojiOpen}}" class="emoji-panel">
+      <text
+        wx:for="{{emojis}}"
+        wx:key="*this"
+        class="emoji-item"
+        data-emoji="{{item}}"
+        bindtap="insertEmoji"
+      >{{item}}</text>
+    </view>
+
+    <view class="input-toolbar">
+      <text class="tool-btn" bindtap="toggleEmoji">☺</text>
+      <text class="tool-btn" bindtap="chooseImage">🖼</text>
+      <text class="tool-btn" data-type="audio" bindtap="startCall">📞</text>
+      <text class="tool-btn" data-type="video" bindtap="startCall">📹</text>
+    </view>
+
+    <view class="input-row">
+      <textarea
+        class="msg-textarea"
+        value="{{draft}}"
+        placeholder="输入消息"
+        maxlength="-1"
+        auto-height
+        show-confirm-bar="{{false}}"
+        bindinput="onDraft"
+        bindconfirm="onSend"
+      />
+      <button class="btn-primary send-btn" size="mini" disabled="{{!canSend || sending}}" bindtap="onSend">
+        发送
+      </button>
+    </view>
   </view>
 </view>

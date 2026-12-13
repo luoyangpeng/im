@@ -207,10 +207,32 @@ final class IMStore: NSObject, ObservableObject {
         })
     }
 
+    // appendSelfMessage 用发送 ack 补齐当前连接的本端气泡（push 不回显当前连接）。
+    private func appendSelfMessage(peer: String, ack: [String: Any], msgType: Int, content: [String: Any]) {
+        var raw = ack
+        raw["from_id"] = userID
+        raw["to_id"] = peer
+        raw["msg_type"] = msgType
+        raw["content"] = content
+        raw["status"] = "normal"
+        guard let m = ChatMsg(raw: raw) else { return }
+        var cur = messages[peer] ?? []
+        guard !cur.contains(where: { $0.id == m.id }) else { return }
+        cur.append(m)
+        messages[peer] = cur
+    }
+
     func sendText(peer: String, text: String) {
-        client?.sendC2CMessage(to: peer, type: .text, content: ["text": text], completion: onMain { [weak self] res in
-            if case .failure(let err) = res {
-                self?.toast = "发送失败：\(err.errorDescription ?? "")"
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let content = ["text": trimmed]
+        client?.sendC2CMessage(to: peer, type: .text, content: content, completion: onMain { [weak self] res in
+            guard let self = self else { return }
+            switch res {
+            case .success(let data):
+                self.appendSelfMessage(peer: peer, ack: data, msgType: 1, content: content)
+            case .failure(let err):
+                self.toast = "发送失败：\(err.errorDescription ?? "")"
             }
         })
     }
@@ -220,8 +242,14 @@ final class IMStore: NSObject, ObservableObject {
             to: peer, msgType: .image, mediaType: "image",
             filename: "image_\(Int(Date().timeIntervalSince1970)).jpg", mime: mime, data: data,
             completion: onMain { [weak self] res in
-                if case .failure(let err) = res {
-                    self?.toast = "图片发送失败：\(err.errorDescription ?? "")"
+                guard let self = self else { return }
+                switch res {
+                case .success(let data):
+                    var content: [String: Any] = ["mime": mime, "size": data.count]
+                    if let url = data["url"] as? String { content["url"] = url }
+                    self.appendSelfMessage(peer: peer, ack: data, msgType: 2, content: content)
+                case .failure(let err):
+                    self.toast = "图片发送失败：\(err.errorDescription ?? "")"
                 }
             }
         )

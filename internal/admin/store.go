@@ -119,3 +119,12 @@ LIMIT 1`, sdkAppID, userID).Scan(&a.SDKAppID, &a.UserID, &a.Status, &a.CreatedAt
 	}
 	return &a, nil
 }
+
+// IsActiveAccount 判断租户下指定 user_id 是否已导入且 status 为 active。
+func (s *Store) IsActiveAccount(ctx context.Context, sdkAppID, userID string) (bool, error) {
+	acc, err := s.GetAccount(ctx, sdkAppID, userID)
+	if err != nil {
+		return false, err
+	}
+	return acc != nil && acc.Status == "active", nil
+}

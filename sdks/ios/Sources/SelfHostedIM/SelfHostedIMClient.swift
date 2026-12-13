@@ -230,7 +230,15 @@ public final class SelfHostedIMClient: NSObject, URLSessionWebSocketDelegate {
                             content["object_key"] = objectKey
                             content["mime"] = mime
                             content["size"] = data.count
-                            self.sendC2CMessage(to: to, type: msgType, content: content, completion: completion)
+                            self.sendC2CMessage(to: to, type: msgType, content: content) { sendRes in
+                                switch sendRes {
+                                case .failure(let err):
+                                    completion(.failure(err))
+                                case .success(var data):
+                                    if let url = fin["url"] as? String { data["url"] = url }
+                                    completion(.success(data))
+                                }
+                            }
                         }
                     }
                 }.resume()

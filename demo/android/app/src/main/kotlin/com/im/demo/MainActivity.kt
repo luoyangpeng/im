@@ -7,15 +7,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -24,12 +21,7 @@ import com.im.demo.ui.CallScreen
 import com.im.demo.ui.ChatScreen
 import com.im.demo.ui.HomeScreen
 import com.im.demo.ui.LoginScreen
-
-private val DemoColorScheme = lightColorScheme(
-    primary = Color(0xFF1F6FEB),
-    secondary = Color(0xFF67A0F5),
-    background = Color(0xFFF3F5F7)
-)
+import com.im.demo.ui.theme.ImDemoTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: IMViewModel by viewModels()
@@ -37,7 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = DemoColorScheme) {
+            ImDemoTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     AppNavHost(vm)
                 }

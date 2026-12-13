@@ -215,6 +215,8 @@ func Run(cfg *config.Config, opt Options) error {
 	}
 
 	adminStore := admin.NewStore(db, rdb)
+	c2cSvc.SetAccountChecker(adminStore)
+	deskSvc.SetAccountRegistrar(adminStore)
 	adminHandler := admin.NewHandler(cfg, adminStore, authSvc, userKicker, c2cSvc, cbDispatcher, logger, counters)
 	adminHandler.SetProfileAdmin(profileSvc)
 	adminHandler.SetPushDeviceAdmin(pushSvc)

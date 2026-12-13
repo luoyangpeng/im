@@ -3,6 +3,34 @@
     {
       "name": "start_window_background",
       "value": "#FFFFFF"
+    },
+    {
+      "name": "im_primary",
+      "value": "#1C66E5"
+    },
+    {
+      "name": "im_bubble_self",
+      "value": "#95EC69"
+    },
+    {
+      "name": "im_bg_chat",
+      "value": "#F0F2F5"
+    },
+    {
+      "name": "im_bg_function",
+      "value": "#F3F4F6"
+    },
+    {
+      "name": "im_danger",
+      "value": "#E54545"
+    },
+    {
+      "name": "im_success",
+      "value": "#2BA471"
+    },
+    {
+      "name": "im_call_bg",
+      "value": "#14181F"
     }
   ]
 }

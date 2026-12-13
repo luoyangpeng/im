@@ -11,6 +11,14 @@
     {
       "name": "EntryAbility_label",
       "value": "自建 IM Demo"
+    },
+    {
+      "name": "tab_conversation",
+      "value": "会话"
+    },
+    {
+      "name": "tab_contact",
+      "value": "通讯录"
     }
   ]
 }

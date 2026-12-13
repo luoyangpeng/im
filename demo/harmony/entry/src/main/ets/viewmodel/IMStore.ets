@@ -91,6 +91,24 @@ export function initialOf(id: string): string {
   return s.length > 0 ? s.substring(0, 1).toUpperCase() : '?';
 }
 
+/** formatMsgTime 聊天消息时间戳（HH:mm）。 */
+export function formatMsgTime(iso: string): string {
+  if (iso.length === 0) {
+    return '';
+  }
+  let s = iso.replace(' ', 'T');
+  if (!s.endsWith('Z') && !s.includes('+')) {
+    s += 'Z';
+  }
+  s = s.replace(/\.(\d{3})\d+/, '.$1');
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) {
+    return '';
+  }
+  const d = new Date(t);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 /** msgPreview 生成会话列表最后一条消息摘要。 */
 export function msgPreview(summary: JsonObject | null): string {
   if (summary === null) {
@@ -347,7 +365,9 @@ export class IMStore {
     const content: JsonObject = {};
     content['text'] = text;
     this.client?.sendC2CMessage(peer, MsgType.TEXT, content, '', {
-      onSuccess: (_data: JsonObject) => {
+      onSuccess: (data: JsonObject) => {
+        // 当前连接不回显 push，用 c2c.send ack 立即补齐本端气泡。
+        this.appendSelfFromAck(peer, data, MsgType.TEXT, content);
       },
       onError: (code: number, message: string) => {
         toast(`发送失败：[${code}] ${message}`);
@@ -358,12 +378,43 @@ export class IMStore {
   sendImage(peer: string, data: ArrayBuffer, mime: string): void {
     const meta: JsonObject = {};
     this.client?.uploadAndSendMedia(peer, MsgType.IMAGE, 'image', `image_${Date.now()}.jpg`, mime, data, meta, {
-      onSuccess: (_data: JsonObject) => {
+      onSuccess: (data: JsonObject) => {
+        const embedded = asObj(data['content']);
+        const merged: JsonObject = {};
+        merged['url'] = asStr(embedded['url']);
+        merged['mime'] = asStr(embedded['mime']).length > 0 ? asStr(embedded['mime']) : mime;
+        merged['size'] = embedded['size'];
+        this.appendSelfFromAck(peer, data, MsgType.IMAGE, merged);
       },
       onError: (code: number, message: string) => {
         toast(`图片发送失败：[${code}] ${message}`);
       }
     });
+  }
+
+  // appendSelfFromAck 将发送 ack 写入本地消息列表（去重）。
+  private appendSelfFromAck(peer: string, ack: JsonObject, msgType: number, content: JsonObject): void {
+    const msgId = asStr(ack['msg_id']);
+    if (msgId.length === 0) {
+      return;
+    }
+    const list = this.messagesOf(peer);
+    if (list.some((m: ChatMsg) => m.id === msgId)) {
+      return;
+    }
+    const raw: JsonObject = {};
+    raw['msg_id'] = msgId;
+    raw['from_id'] = this.userId;
+    raw['to_id'] = peer;
+    raw['msg_seq'] = ack['msg_seq'];
+    raw['msg_type'] = msgType;
+    raw['status'] = 'normal';
+    raw['created_at'] = asStr(ack['created_at']);
+    raw['content'] = content;
+    const m = new ChatMsg(raw);
+    const next = new Map(this.msgMap);
+    next.set(peer, [...list, m]);
+    this.msgMap = next;
   }
 
   revoke(msgID: string): void {

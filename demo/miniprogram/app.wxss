@@ -1,34 +1,171 @@
+/* 全局主题：对标腾讯云 IM TUIKit 经典移动端 */
 page {
-  background: #f3f5f7;
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f0f2f5;
+  font-family: -apple-system, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
   font-size: 28rpx;
-  color: #303133;
+  color: rgba(0, 0, 0, 0.9);
+  box-sizing: border-box;
 }
 
+view,
+text,
+input,
+button,
+textarea {
+  box-sizing: border-box;
+}
+
+/* 主色按钮 */
 .btn-primary {
-  background: #1f6feb;
-  color: #fff;
+  background: #1c66e5 !important;
+  color: #fff !important;
   border-radius: 8rpx;
+  font-size: 28rpx;
+  border: none;
 }
 
 .btn-primary::after {
   border: none;
 }
 
-.avatar {
+.btn-primary[disabled] {
+  opacity: 0.45;
+}
+
+.btn-plain {
+  background: #f3f4f6 !important;
+  color: rgba(0, 0, 0, 0.9) !important;
+  border-radius: 8rpx;
+  font-size: 28rpx;
+  border: none;
+}
+
+.btn-plain::after {
+  border: none;
+}
+
+/* 头像：圆角方形 + 多彩底 */
+.im-avatar {
   width: 88rpx;
   height: 88rpx;
   border-radius: 12rpx;
-  background: #1f6feb;
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 36rpx;
+  font-size: 34rpx;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
+.im-avatar.sm {
+  width: 72rpx;
+  height: 72rpx;
+  font-size: 28rpx;
+  border-radius: 10rpx;
+}
+
+.im-avatar.lg {
+  width: 112rpx;
+  height: 112rpx;
+  font-size: 44rpx;
+  border-radius: 14rpx;
+}
+
 .muted-text {
-  color: #909399;
+  color: rgba(0, 0, 0, 0.4);
   font-size: 24rpx;
+}
+
+/* 图标文字按钮 */
+.icon-text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 64rpx;
+  height: 64rpx;
+  padding: 0 12rpx;
+  border-radius: 8rpx;
+  font-size: 36rpx;
+  color: rgba(0, 0, 0, 0.85);
+  background: transparent;
+}
+
+.icon-square-btn {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40rpx;
+  font-weight: 300;
+  color: rgba(0, 0, 0, 0.85);
+  flex-shrink: 0;
+}
+
+/* 弹层遮罩 */
+.modal-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48rpx;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 640rpx;
+  background: #fff;
+  border-radius: 16rpx;
+  overflow: hidden;
+}
+
+.modal-header {
+  padding: 28rpx 32rpx 16rpx;
+  font-size: 32rpx;
+  font-weight: 600;
+}
+
+.modal-body {
+  padding: 0 32rpx 24rpx;
+}
+
+.modal-footer {
+  display: flex;
+  border-top: 1rpx solid rgba(0, 0, 0, 0.08);
+}
+
+.modal-footer button {
+  flex: 1;
+  margin: 0;
+  border-radius: 0;
+  background: #fff;
+  font-size: 30rpx;
+  height: 96rpx;
+  line-height: 96rpx;
+}
+
+.modal-footer button::after {
+  border: none;
+}
+
+.modal-footer .confirm {
+  color: #1c66e5;
+  font-weight: 600;
+}
+
+.modal-input {
+  background: #f3f4f6;
+  border-radius: 12rpx;
+  padding: 20rpx 24rpx;
+  font-size: 28rpx;
+  width: 100%;
 }

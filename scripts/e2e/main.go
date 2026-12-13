@@ -240,6 +240,28 @@ func main() {
 	}
 	fmt.Println("[ok] S1: same platform kick login + push.auth.kick verified")
 
+	// 发信前先导入账号：c2c.send 要求接收方已存在于 im_accounts 且 active
+	st, out := adminRequest(http.MethodPost, "/v1/admin/accounts/import", map[string]any{"user_ids": []string{"u_a", "u_b"}})
+	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
+		panic(fmt.Sprintf("pre-send admin import failed: status=%d body=%v", st, out))
+	}
+	fmt.Println("[ok] accounts: import u_a/u_b before c2c.send")
+
+	// 未导入接收方应返回 C2CUserNotFound
+	missingReqID := uuid.NewString()
+	missingBody, _ := json.Marshal(map[string]any{
+		"to":            "u_not_imported",
+		"type":          1,
+		"content":       map[string]any{"text": "should-fail"},
+		"client_msg_id": "c_" + uuid.NewString(),
+	})
+	send(a2, frame{Cmd: "c2c.send", ReqID: missingReqID, Body: missingBody})
+	missingAck := readUntil(a2, func(f frame) bool { return f.Cmd == "c2c.send" && f.ReqID == missingReqID })
+	if missingAck.codeVal() != errcode.C2CUserNotFound {
+		panic(fmt.Sprintf("expected user_not_found(%d), got %d", errcode.C2CUserNotFound, missingAck.codeVal()))
+	}
+	fmt.Println("[ok] c2c.send: missing peer account rejected")
+
 	// S2: A2 -> B 文本消息发送与在线推送
 	clientMsgID := "c_" + uuid.NewString()
 	sendBody, _ := json.Marshal(map[string]any{
@@ -630,8 +652,8 @@ func main() {
 	}
 	fmt.Println("[ok] sync.pull: incremental conversation sync")
 
-	// S7: Admin REST 导入账号、代发单聊、查询历史
-	st, out := adminRequest(http.MethodPost, "/v1/admin/accounts/import", map[string]any{"user_ids": []string{"u_a", "u_b"}})
+	// S7: Admin REST 幂等再导入、代发单聊、查询历史
+	st, out = adminRequest(http.MethodPost, "/v1/admin/accounts/import", map[string]any{"user_ids": []string{"u_a", "u_b"}})
 	if st != http.StatusOK || int(out["code"].(float64)) != errcode.OK {
 		panic(fmt.Sprintf("admin import failed: status=%d body=%v", st, out))
 	}

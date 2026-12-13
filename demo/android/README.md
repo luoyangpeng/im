@@ -1,6 +1,6 @@
 # 自建 IM Android Demo
 
-对标腾讯云 IM Demo 的 Android 端快速跑通工程（Kotlin + Jetpack Compose + Material3）。
+对标[腾讯云 IM 体验 Demo](https://cloud.tencent.com/document/product/269/36852) / TUIKit 经典移动端 UI 的 Android 快速跑通工程（Kotlin + Jetpack Compose + Material3）。主色 `#1C66E5`，己方气泡 `#95EC69`。
 
 ## 跑通步骤
 
@@ -17,9 +17,10 @@
 
 ## 目录说明
 
-- `app/src/main/kotlin/com/im/demo/IMViewModel.kt`：全局状态层（`AndroidViewModel`），SDK 回调桥接 `StateFlow`，含 `av.*` 通话状态机。
-- `ui/LoginScreen.kt`：连接信息表单 + `GenerateTestUserSig` 本地签发登录（仅调试）。
-- `ui/HomeScreen.kt`：底部导航（会话 / 通讯录，未读与申请角标）+ 会话列表 + 通讯录页。
-- `ui/ChatScreen.kt`：漫游加载、文本/图片发送（相册选图 + `uploadAndSendMedia`）、长按撤回、已读回执、音视频呼叫入口。
-- `ui/CallScreen.kt`：通话状态机 UI（呼出/来电/通话中计时/挂断），媒体为 mock Token 占位。
-- `MainActivity.kt`：NavHost 路由（login / home / chat / call）+ 来电自动跳入通话页 + 被踢下线处理。
+- `IMViewModel.kt`：全局状态层，含发送 ack 本端补气泡与 `av.*` 通话状态机。
+- `ui/theme/ImTheme.kt` / `ui/components/*`：TUIKit 色板、头像与通用组件。
+- `ui/LoginScreen.kt`：品牌区 + 表单 + `GenerateTestUserSig`（仅调试）。
+- `ui/HomeScreen.kt`：底部 Tab（会话/通讯录）+ 搜索发起 + 好友申请。
+- `ui/ChatScreen.kt`：气泡聊天、工具栏图片/通话、撤回与已读。
+- `ui/CallScreen.kt`：深色全屏通话 UI。
+- `MainActivity.kt`：NavHost + 来电跳转 + 被踢处理。

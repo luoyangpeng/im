@@ -1,39 +1,66 @@
 <view class="page">
-  <view class="card">
-    <view class="card-title">添加好友</view>
-    <view class="add-row">
-      <input class="input" value="{{toUserId}}" placeholder="对方 UserID，如 u_b" bindinput="onToInput" />
-      <input class="input" value="{{message}}" placeholder="验证信息（可选）" bindinput="onMsgInput" />
-      <button class="btn-primary" size="mini" loading="{{adding}}" bindtap="onAdd">发送申请</button>
-    </view>
+  <view class="contact-header">
+    <text class="contact-title">联系人</text>
+    <view class="icon-square-btn" bindtap="openAdd">+</view>
   </view>
 
-  <view wx:if="{{applications.length > 0}}" class="card">
-    <view class="card-title">好友申请（{{applications.length}}）</view>
-    <view wx:for="{{applications}}" wx:key="request_id" class="row">
-      <view class="avatar">{{item.initial}}</view>
-      <view class="row-main">
-        <view>{{item.from_id}}</view>
-        <view class="muted-text">{{item.message || '请求加你为好友'}}</view>
+  <scroll-view class="contact-body" scroll-y>
+  <view class="section">
+    <view class="nav-item {{showApplications ? 'active' : ''}}" bindtap="toggleApplications">
+      <view class="nav-icon apps">👤</view>
+      <text class="nav-label">新的好友</text>
+      <view wx:if="{{applications.length > 0}}" class="nav-count">{{applications.length}}</view>
+      <text class="nav-arrow">{{showApplications ? '▾' : '▸'}}</text>
+    </view>
+
+    <block wx:if="{{showApplications}}">
+      <view wx:if="{{applications.length === 0}}" class="section-empty">暂无待处理申请</view>
+      <view wx:for="{{applications}}" wx:key="request_id" class="app-row">
+        <view class="im-avatar sm" style="background: {{item.avatarColor}}">{{item.initial}}</view>
+        <view class="app-main">
+          <view class="app-name">{{item.from_id}}</view>
+          <view class="muted-text">{{item.message || '请求加你为好友'}}</view>
+        </view>
+        <view class="app-actions">
+          <button class="btn-primary mini" size="mini" data-id="{{item.request_id}}" data-action="accept" bindtap="onRespond">同意</button>
+          <button class="btn-plain mini" size="mini" data-id="{{item.request_id}}" data-action="reject" bindtap="onRespond">拒绝</button>
+        </view>
       </view>
-      <view class="row-actions">
-        <button class="btn-primary mini-btn" size="mini" data-id="{{item.request_id}}" data-action="accept" bindtap="onRespond">同意</button>
-        <button class="mini-btn" size="mini" data-id="{{item.request_id}}" data-action="reject" bindtap="onRespond">拒绝</button>
+    </block>
+  </view>
+
+  <view class="section">
+    <view class="section-label">好友 · {{friends.length}}</view>
+    <view wx:if="{{friends.length === 0}}" class="section-empty">暂无好友，点击右上角添加</view>
+    <view
+      wx:for="{{friends}}"
+      wx:key="peer_id"
+      class="friend-item"
+      data-peer="{{item.peer_id}}"
+      bindtap="goChat"
+      bindlongpress="onFriendLongPress"
+    >
+      <view class="im-avatar" style="background: {{item.avatarColor}}">{{item.initial}}</view>
+      <view class="friend-meta">
+        <view class="friend-name">{{item.peer_id}}</view>
+        <view class="friend-id muted-text">{{item.peer_id}}</view>
       </view>
     </view>
   </view>
+  </scroll-view>
 
-  <view class="card">
-    <view class="card-title">好友列表（{{friends.length}}）</view>
-    <view wx:if="{{friends.length === 0}}" class="empty">暂无好友</view>
-    <view wx:for="{{friends}}" wx:key="peer_id" class="row">
-      <view class="avatar">{{item.initial}}</view>
-      <view class="row-main">
-        <view>{{item.peer_id}}</view>
+  <view wx:if="{{showAdd}}" class="modal-mask" bindtap="closeAdd">
+    <view class="modal-card" catchtap="">
+      <view class="modal-header">添加好友</view>
+      <view class="modal-body">
+        <view class="field-label">UserID</view>
+        <input class="modal-input field-gap" value="{{toUserId}}" placeholder="如 u_b" bindinput="onToInput" />
+        <view class="field-label">验证信息</view>
+        <input class="modal-input" value="{{message}}" placeholder="我是…" maxlength="64" bindinput="onMsgInput" />
       </view>
-      <view class="row-actions">
-        <button class="btn-primary mini-btn" size="mini" data-peer="{{item.peer_id}}" bindtap="goChat">发消息</button>
-        <button class="mini-btn danger" size="mini" data-peer="{{item.peer_id}}" bindtap="onRemove">删除</button>
+      <view class="modal-footer">
+        <button bindtap="closeAdd">取消</button>
+        <button class="confirm" loading="{{adding}}" bindtap="onAdd">发送申请</button>
       </view>
     </view>
   </view>

@@ -1,5 +1,4 @@
 {
-  "navigationBarTitleText": "音视频通话",
-  "navigationBarBackgroundColor": "#14181f",
-  "navigationBarTextStyle": "white"
+  "navigationStyle": "custom",
+  "disableScroll": true
 }

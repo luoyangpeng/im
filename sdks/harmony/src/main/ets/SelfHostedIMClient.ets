@@ -261,7 +261,16 @@ export class SelfHostedIMClient {
                 if (height > 0) {
                   content['height'] = height;
                 }
-                this.sendC2CMessage(to, msgType, content, '', callback);
+                this.sendC2CMessage(to, msgType, content, '', {
+                  onSuccess: (sendData: JsonObject) => {
+                    // 回传 content，供 Demo 用 ack 立即渲染本端图片气泡。
+                    sendData['content'] = content;
+                    callback.onSuccess(sendData);
+                  },
+                  onError: (code: number, message: string) => {
+                    callback.onError(code, message);
+                  }
+                });
               },
               onError: (code: number, message: string) => {
                 callback.onError(code, message);
